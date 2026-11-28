@@ -104,14 +104,15 @@ class SequenceFsm:
         # Se arranca como si ya hubiera habido hueco: la primera tarjeta no
         # tiene por que esperar a que pasen fotogramas vacios que nadie ha visto.
         self._empty_frames: int = config.gap_frames
-        #: Fotogramas vacios que hubo ANTES de que apareciera la tarjeta que se
-        #: esta viendo ahora. Es lo que decide si una lectura se acepta, no el
-        #: hueco en el instante de confirmarla: para cuando el lector confirma,
-        #: la tarjeta lleva ya N fotogramas a la vista y el hueco vale 0.
-        self._gap_before_streak: int = config.gap_frames
-        #: Si en el fotograma anterior se veia una tarjeta, para saber cuando
-        #: empieza una racha nueva.
-        self._card_was_visible: bool = False
+        #: Si desde la ultima lectura aceptada ha habido un hueco de verdad,
+        #: es decir, `gap_frames` fotogramas seguidos sin ninguna tarjeta. Es
+        #: lo que decide si una lectura se acepta. Ver la nota del modulo sobre
+        #: por que no vale mirar el hueco inmediato.
+        self._gap_satisfied: bool = True
+        #: Por que se aborto el ultimo intento: "timeout" o "wrong". Solo sirve
+        #: para que el mensaje en pantalla diga que ha pasado, porque un
+        #: reinicio silencioso es indistinguible de que el sistema no avance.
+        self._abort_reason: Optional[str] = None
         self._last_card_seen: Optional[float] = None
         self._lockout_until: Optional[float] = None
         self._now: float = 0.0
@@ -177,10 +178,12 @@ class SequenceFsm:
         4. Tiempo agotado: con una lectura en curso y mas de
            `max_seconds_without_card` segundos sin ver tarjeta, se aborta el
            intento (sin sumar fallo).
-        5. Hueco entre lecturas: una tarjeta confirmada solo se acepta si hubo
-           al menos `gap_frames` fotogramas sin tarjeta ANTES de ensenarla. No
-           vale mirar el hueco en el instante de confirmarla: para entonces la
-           tarjeta lleva N fotogramas a la vista y ese hueco siempre es 0.
+        5. Hueco entre lecturas: una tarjeta confirmada solo se acepta si DESDE
+           LA ULTIMA LECTURA ACEPTADA ha habido `gap_frames` fotogramas seguidos
+           sin ninguna tarjeta. Ni vale mirar el hueco en el instante de
+           confirmarla (para entonces la tarjeta lleva N fotogramas a la vista
+           y ese hueco es 0), ni el hueco justo anterior a la racha actual (un
+           parpadeo al colocar la tarjeta lo reduciria a uno o dos fotogramas).
         6. Tarjeta confirmada: se anade a `read_cards`. Si ya hay
            `sequence_length`, se pasa a CHECKING y se compara la secuencia
            ENTERA con `config.expected_sequence`: si coincide, UNLOCKED; si no,
@@ -210,6 +213,7 @@ class SequenceFsm:
         # 3. El aviso de error dura un fotograma.
         if self._state is SecurityState.ERROR:
             self._state = SecurityState.WAITING
+            self._abort_reason = None
 
         # 4. Se actualizan los contadores ANTES de decidir sobre la tarjeta: el
         # hueco que cuenta es el que precedio a esta racha de visibilidad, y la
@@ -219,11 +223,12 @@ class SequenceFsm:
         # 5. Tiempo maximo sin ver ninguna tarjeta, con un intento empezado.
         if self._timed_out(observation):
             self._clear_attempt()
-            self._state = SecurityState.WAITING
+            self._abort_reason = "timeout"
+            self._state = SecurityState.ERROR
 
         # 6. Tarjeta confirmada, si hubo hueco suficiente antes de ensenarla.
         card = observation.confirmed_card
-        if card is not None and self._gap_before_streak >= self.config.gap_frames:
+        if card is not None and self._gap_satisfied:
             self._accept(card)
 
         return self._state
@@ -253,7 +258,7 @@ class SequenceFsm:
         self._read_cards.append(card)
         # Se consume el hueco: sin retirar la tarjeta no puede haber otra
         # lectura, aunque el lector volviera a confirmar.
-        self._gap_before_streak = 0
+        self._gap_satisfied = False
         if len(self._read_cards) < self.config.sequence_length:
             self._state = SecurityState.READING
             return
@@ -267,6 +272,7 @@ class SequenceFsm:
             return
 
         self._clear_attempt()
+        self._abort_reason = "wrong"
         self._failed_attempts += 1
         if self._failed_attempts >= self.config.max_failed_attempts:
             self._lockout_until = self._now + self.config.lockout_seconds
@@ -285,33 +291,36 @@ class SequenceFsm:
         return read == expected
 
     def _track_visibility(self, observation: FrameObservation) -> None:
-        """Actualiza los contadores de visibilidad.
+        """Actualiza los contadores de visibilidad y la bandera del hueco.
 
-        La clave esta en `_gap_before_streak`. El lector de tarjetas necesita N
-        fotogramas con la tarjeta A LA VISTA para confirmarla, asi que en el
-        momento de la confirmacion el hueco inmediato siempre vale 0. Lo que
-        hay que exigir es que hubiera hueco ANTES de que apareciera esa
-        tarjeta, y eso se captura al empezar cada racha de visibilidad.
+        La bandera se LEVANTA en cuanto se acumulan `gap_frames` fotogramas
+        seguidos sin tarjeta, y solo se baja al aceptar una lectura. Asi un
+        parpadeo de uno o dos fotogramas mientras se coloca la tarjeta no borra
+        el hueco que hubo antes, que es lo que ocurria midiendo el hueco
+        inmediatamente anterior a cada racha de visibilidad.
 
         Args:
             observation: Lo observado en este fotograma.
         """
         if observation.card_visible:
-            if not self._card_was_visible:
-                # Empieza una racha: se guarda el hueco que la precedio.
-                self._gap_before_streak = self._empty_frames
             self._empty_frames = 0
             self._last_card_seen = observation.timestamp
         else:
             self._empty_frames += 1
-        self._card_was_visible = observation.card_visible
+            if self._empty_frames >= self.config.gap_frames:
+                self._gap_satisfied = True
 
     def _clear_attempt(self) -> None:
         """Vacia las tarjetas leidas y los contadores del intento en curso."""
         self._read_cards.clear()
         self._last_card_seen = None
         self._empty_frames = self.config.gap_frames
-        self._gap_before_streak = self.config.gap_frames
+        self._gap_satisfied = True
+
+    @property
+    def abort_reason(self) -> Optional[str]:
+        """Por que se aborto el ultimo intento: "timeout", "wrong" o None."""
+        return self._abort_reason
 
     def reset(self, clear_failures: bool = False) -> None:
         """Aborta el intento en curso y vuelve a WAITING.
@@ -323,6 +332,7 @@ class SequenceFsm:
         """
         self._clear_attempt()
         self._state = SecurityState.WAITING
+        self._abort_reason = None
         if clear_failures:
             self._failed_attempts = 0
             self._lockout_until = None
@@ -340,6 +350,11 @@ class SequenceFsm:
         if self._state is SecurityState.UNLOCKED:
             return "Desbloqueado"
         if self._state is SecurityState.ERROR:
+            if self._abort_reason == "timeout":
+                return (
+                    f"Tiempo agotado: mas de {self.config.max_seconds_without_card:.0f} s "
+                    "sin tarjeta. Empieza de nuevo."
+                )
             remaining = self.config.max_failed_attempts - self._failed_attempts
             return f"Secuencia incorrecta. Intentos restantes: {remaining}"
         if self._state is SecurityState.CHECKING:

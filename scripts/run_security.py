@@ -39,6 +39,9 @@ from lanzarote_tracker.security.types import SecurityState
 
 _logger = get_logger(__name__)
 
+#: Segundos que se muestra el aviso de lectura descartada.
+DISCARD_NOTICE_SECONDS = 2.5
+
 #: Color del texto segun el estado, en BGR.
 STATE_COLORS = {
     SecurityState.WAITING: (255, 255, 255),
@@ -77,6 +80,7 @@ def draw_overlay(
     reader: StableCardReader,
     fps: float,
     config: AppConfig,
+    notice: str = "",
 ):
     """Dibuja el estado del desbloqueo sobre una COPIA del fotograma.
 
@@ -86,6 +90,7 @@ def draw_overlay(
         reader: Lector de tarjetas.
         fps: FPS actual.
         config: Configuracion de la aplicacion.
+        notice: Aviso puntual que se muestra por encima del estado.
 
     Returns:
         Una copia del fotograma con el estado dibujado.
@@ -104,6 +109,18 @@ def draw_overlay(
         2,
         cv2.LINE_AA,
     )
+
+    if notice:
+        cv2.putText(
+            annotated,
+            notice,
+            (12, height - 72),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.6,
+            (0, 165, 255),
+            2,
+            cv2.LINE_AA,
+        )
 
     # Progreso de la lectura en curso: es lo que hace entendible la espera.
     bar_width = int((width - 24) * reader.progress)
@@ -165,6 +182,7 @@ def run(config: AppConfig) -> int:
     )
 
     previous_state = fsm.state
+    discarded_until = 0.0
     try:
         while True:
             ok, frame = capture.read()
@@ -177,8 +195,9 @@ def run(config: AppConfig) -> int:
                 frame = undistorter(frame)
 
             confirmed = reader.update(frame, recorder=recorder)
+            cards_before = len(fsm.read_cards)
             if confirmed is not None:
-                _logger.info("Tarjeta leida: %s", confirmed)
+                _logger.info("Tarjeta reconocida: %s", confirmed)
                 # Solo se guarda la secuencia de transformacion de una lectura
                 # buena: es la figura que pide el informe, no una por fotograma.
                 recorder.save_all(prefix=f"{fsm.current_index}_")
@@ -191,12 +210,29 @@ def run(config: AppConfig) -> int:
                     confirmed_card=confirmed,
                 )
             )
+            # Una lectura reconocida que la maquina no acepta es invisible si
+            # no se avisa, y es la situacion mas desconcertante posible: la
+            # tarjeta se ve, el recuadro aparece, y el contador no sube.
+            if confirmed is not None and len(fsm.read_cards) == cards_before:
+                if not fsm.is_unlocked:
+                    discarded_until = time.monotonic() + DISCARD_NOTICE_SECONDS
+                    _logger.info(
+                        "Lectura descartada: retira la tarjeta del encuadre "
+                        "antes de ensenar la siguiente."
+                    )
+
             if state is not previous_state:
                 _logger.info("%s", fsm.status_message())
                 previous_state = state
 
+            notice = (
+                "Retira la tarjeta antes de ensenar la siguiente"
+                if time.monotonic() < discarded_until
+                else ""
+            )
             cv2.imshow(
-                window_name, draw_overlay(frame, fsm, reader, meter.tick(), config)
+                window_name,
+                draw_overlay(frame, fsm, reader, meter.tick(), config, notice=notice),
             )
 
             if fsm.is_unlocked:

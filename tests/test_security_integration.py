@@ -266,3 +266,110 @@ def test_a_shorter_sequence_also_works(config: SecurityConfig) -> None:
     session = Session(short)
     session.show_sequence(short.expected_sequence)
     assert session.fsm.is_unlocked is True
+
+
+# --- Titubeos al colocar la tarjeta -----------------------------------------
+def test_hesitating_while_positioning_still_reads_the_card(
+    config: SecurityConfig,
+) -> None:
+    """Colocar la tarjeta con titubeos no impide leerla.
+
+    Con una mano y una camara real la tarjeta no aparece de golpe: entra, se
+    pierde un par de fotogramas por el angulo o el desenfoque, y vuelve. Medir
+    el hueco justo antes de la racha actual lo rompia, porque el titubeo lo
+    reducia a uno o dos fotogramas y la lectura se descartaba.
+    """
+    session = Session(config)
+    session.feed(blank_image(), config.gap_frames + 5)
+    card = card_image("circle", "red")
+    session.feed(card, 4)
+    session.feed(blank_image(), 2)
+    session.feed(card, 3)
+    session.feed(blank_image(), 1)
+    session.feed(card, config.consecutive_frames + 3)
+    assert len(session.fsm.read_cards) == 1
+
+
+def test_the_whole_sequence_survives_hesitation(config: SecurityConfig) -> None:
+    """La secuencia entera desbloquea aunque cada tarjeta se coloque con dudas."""
+    session = Session(config)
+    for shape, color in config.expected_sequence:
+        session.feed(blank_image(), config.gap_frames + 3)
+        card = card_image(shape, color)
+        session.feed(card, 4)
+        session.feed(blank_image(), 2)
+        session.feed(card, config.consecutive_frames + 3)
+    assert session.fsm.is_unlocked is True
+
+
+def test_a_short_gap_is_not_enough_for_a_new_reading(
+    config: SecurityConfig,
+) -> None:
+    """Un parpadeo corto NO vale como hueco entre dos tarjetas distintas.
+
+    Es la otra cara: el titubeo no debe romper una lectura, pero tampoco debe
+    servir para encadenar dos.
+    """
+    session = Session(config)
+    session.show("circle", "red")
+    session.feed(blank_image(), 2)
+    session.feed(card_image("triangle", "green"), config.consecutive_frames + 3)
+    assert len(session.fsm.read_cards) == 1
+
+
+# --- Tiempo agotado ---------------------------------------------------------
+def test_running_out_of_time_is_visible(config: SecurityConfig) -> None:
+    """Agotar el tiempo lo dice en pantalla, no reinicia en silencio.
+
+    Un reinicio mudo es indistinguible de que el sistema no avance, que es
+    justo la confusion que hay que evitar.
+    """
+    session = Session(config)
+    session.show("circle", "red")
+    assert len(session.fsm.read_cards) == 1
+
+    session._time += config.max_seconds_without_card + 1.0
+    session.feed(blank_image(), 1)
+
+    assert session.fsm.abort_reason == "timeout"
+    assert "Tiempo agotado" in session.fsm.status_message()
+    assert session.fsm.read_cards == ()
+
+
+def test_running_out_of_time_is_not_a_failed_attempt(
+    config: SecurityConfig,
+) -> None:
+    """Agotar el tiempo no acerca el bloqueo: quien se va no esta atacando."""
+    session = Session(config)
+    session.show("circle", "red")
+    session._time += config.max_seconds_without_card + 1.0
+    session.feed(blank_image(), 1)
+    assert session.fsm.failed_attempts == 0
+    assert session.fsm.is_locked is False
+
+
+def test_you_can_unlock_after_running_out_of_time(config: SecurityConfig) -> None:
+    """Tras agotar el tiempo se puede empezar de nuevo y desbloquear."""
+    session = Session(config)
+    session.show("circle", "red")
+    session._time += config.max_seconds_without_card + 1.0
+    session.feed(blank_image(), 1)
+
+    session.show_sequence(config.expected_sequence)
+    assert session.fsm.is_unlocked is True
+
+
+def test_a_slow_but_continuous_attempt_does_not_time_out(
+    config: SecurityConfig,
+) -> None:
+    """Ir despacio no penaliza mientras se vayan ensenando tarjetas.
+
+    El limite es el tiempo SIN tarjeta, no el tiempo total del intento.
+    """
+    session = Session(config)
+    for shape, color in config.expected_sequence:
+        session.feed(blank_image(), config.gap_frames + 2)
+        # Una pausa larga, pero por debajo del limite, antes de cada tarjeta.
+        session._time += config.max_seconds_without_card * 0.8
+        session.feed(card_image(shape, color), config.consecutive_frames + 2)
+    assert session.fsm.is_unlocked is True
