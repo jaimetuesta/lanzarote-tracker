@@ -385,3 +385,63 @@ def test_trigger_thresholds_are_wider_than_the_runway_ones() -> None:
     config = get_config()
     assert config.capture.trigger_radius_nm > config.identification.search_radius_nm
     assert config.capture.trigger_altitude_ft > config.identification.max_altitude_ft
+
+
+# --- Preparacion de un envio ligero -----------------------------------------
+def test_spread_picks_from_across_the_whole_run() -> None:
+    """Los clips enteros se reparten, no se toman los primeros.
+
+    Diez clips seguidos de la misma tarde no dan variedad de luz ni de hora.
+    """
+    import sys
+
+    sys.path.insert(0, "scripts")
+    from prepare_share import pick_spread
+
+    items = [Path(f"clip_{index:03d}.mp4") for index in range(100)]
+    chosen = pick_spread(items, 5)
+    assert len(chosen) == 5
+    assert chosen[0] == items[0]
+    assert chosen[-1].name > "clip_070.mp4", "deberia llegar hasta el final de la tanda"
+
+
+def test_spread_handles_asking_for_more_than_there_are() -> None:
+    """Pedir mas clips de los que hay devuelve todos, sin repetir."""
+    import sys
+
+    sys.path.insert(0, "scripts")
+    from prepare_share import pick_spread
+
+    items = [Path(f"clip_{index}.mp4") for index in range(3)]
+    assert pick_spread(items, 10) == items
+    assert pick_spread(items, 0) == []
+
+
+def test_shared_frames_are_spread_through_the_clip(tmp_path: Path) -> None:
+    """Los fotogramas se reparten por todo el clip, no se toman los primeros.
+
+    En los primeros segundos el avion suele estar lejos o fuera de cuadro.
+    """
+    import sys
+
+    sys.path.insert(0, "scripts")
+    from prepare_share import extract_jpeg_frames
+
+    clip = make_clip(tmp_path / "clip_a.mp4", frames=100)
+    written = extract_jpeg_frames(clip, tmp_path / "out", frames=4, quality=85)
+    assert len(written) == 4
+    indices = [int(path.stem.split("_f")[-1]) for path in written]
+    assert indices[0] > 0, "no deberia empezar por el primer fotograma"
+    assert max(indices) > 50, "deberia llegar a la segunda mitad del clip"
+
+
+def test_sharing_a_broken_clip_does_not_crash(tmp_path: Path) -> None:
+    """Un clip ilegible se omite con un aviso, no rompe la preparacion."""
+    import sys
+
+    sys.path.insert(0, "scripts")
+    from prepare_share import extract_jpeg_frames
+
+    broken = tmp_path / "roto.mp4"
+    broken.write_bytes(b"esto no es un video")
+    assert extract_jpeg_frames(broken, tmp_path / "out", frames=4, quality=85) == []

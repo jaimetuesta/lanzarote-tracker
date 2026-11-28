@@ -140,6 +140,7 @@ Todos los scripts aceptan `--help`.
 | `scripts/generate_cards.py` | Genera las 16 tarjetas imprimibles | Funciona |
 | `scripts/tune_hsv.py` | Trackbars para ajustar rangos HSV en vivo (H de 0 a 179) | Funciona |
 | `scripts/track_flights.py` | Sigue los vuelos en vivo y registra sus fichas | Funciona |
+| `scripts/prepare_share.py` | Prepara una carpeta ligera de clips para pasarlos | Funciona |
 | `scripts/calibrate_camera.py` | Calibra y guarda K, distorsión y RMS | Funciona |
 | `scripts/main.py` | Flujo completo; sin opciones, webcam con FPS | Parcial |
 | `scripts/run_security.py` | Solo el desbloqueo con la webcam | Funciona |
