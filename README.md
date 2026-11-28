@@ -230,9 +230,9 @@ python -m pytest -q
 | `capture.frames` | Fotogramas y división por clips | **Hecho** |
 | `detection.classic` | Avión como agujero en el cielo | Línea base medida |
 | `detection.coco` | Detector preentrenado (torchvision) | **Hecho**, por defecto |
-| `tracking.optical_flow` | Lucas-Kanade sobre puntos Shi-Tomasi | Pendiente |
-| `tracking.mean_shift` | meanShift sobre histograma de tono | Pendiente |
-| `tracking.manager` | Detectar cada K + seguir | Pendiente |
+| `tracking.optical_flow` | Lucas-Kanade sobre puntos Shi-Tomasi | **Hecho** |
+| `tracking.mean_shift` | meanShift sobre histograma de tono | **Hecho** |
+| `tracking.manager` | Detectar cada K + seguir | **Hecho** |
 | `classification.bow` | SIFT + K-means + SVM | Pendiente |
 | `classification.cnn` | CNN propia | Opcional, pendiente |
 | `classification.arrival_departure` | Llegada o salida | Pendiente |

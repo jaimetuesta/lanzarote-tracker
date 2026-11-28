@@ -5,23 +5,39 @@ Practica 5: se calcula el histograma del canal H del recorte inicial
 entera (cv2.calcBackProject) y se desplaza la ventana con cv2.meanShift hasta
 el maximo de la retroproyeccion.
 
-Es la alternativa a Lucas-Kanade. Funciona bien mientras el avion mantenga su
-color frente al fondo, pero meanShift NO cambia el tamano de la ventana, asi
-que sufre con el zoom de la camara del aeropuerto. Esa limitacion se compara
-con el backend `lk` en el informe.
+Es la ALTERNATIVA a Lucas-Kanade, y se conserva para compararlas en el informe.
+Tiene dos limitaciones que con esta camara se notan y conviene medir:
+
+1. **meanShift NO cambia el tamano de la ventana.** La camara del aeropuerto
+   hace zoom, asi que la caja acaba sobrando o quedandose corta alrededor del
+   avion. Lucas-Kanade si estima la escala a partir de como se separan sus
+   puntos.
+2. **Se apoya solo en el color.** Un avion blanco contra un cielo blanco apenas
+   tiene tono propio, y entonces la retroproyeccion no tiene un maximo claro y
+   la ventana se queda donde estaba o se va al fondo.
+
+Se descartan del histograma los pixeles poco saturados o muy oscuros
+(cv2.inRange sobre el HSV), que es lo habitual: en esas zonas el tono es puro
+ruido y meterlo en el histograma emborrona el modelo.
 """
 
 from __future__ import annotations
 
 from typing import Optional
 
+import cv2
 import numpy as np
 
 from lanzarote_tracker.common.debug import DebugRecorder
 from lanzarote_tracker.config import TrackingConfig
 from lanzarote_tracker.tracking.base import BoundingBox, PlaneTracker
+from lanzarote_tracker.tracking.optical_flow import clamp_box
 
 Image = np.ndarray
+
+#: Rango HSV cuyos pixeles SI entran en el histograma de tono. Por debajo de
+#: esta saturacion o este valor el tono es ruido y emborrona el modelo.
+HISTOGRAM_RANGE = ((0, 40, 40), (179, 255, 255))
 
 
 class MeanShiftTracker(PlaneTracker):
@@ -40,9 +56,19 @@ class MeanShiftTracker(PlaneTracker):
             config: Configuracion de seguimiento, de la que se toman el numero
                 de bins del histograma y los criterios de parada de meanShift.
         """
-        raise NotImplementedError(
-            "Pendiente: MeanShiftTracker.__init__ (tracking/mean_shift.py)."
-        )
+        self.config: TrackingConfig = config
+        self._histogram: Optional[np.ndarray] = None
+        self._window: Optional[BoundingBox] = None
+
+    @property
+    def is_initialized(self) -> bool:
+        """True si hay un histograma modelo y una ventana activa."""
+        return self._histogram is not None and self._window is not None
+
+    @property
+    def bbox(self) -> Optional[BoundingBox]:
+        """Caja actual del objetivo, o None si no hay seguimiento."""
+        return self._window
 
     def init(self, frame: Image, bbox: BoundingBox) -> None:
         """Calcula el histograma de tono del recorte y lo toma como modelo.
@@ -57,10 +83,23 @@ class MeanShiftTracker(PlaneTracker):
         Raises:
             ValueError: Si la caja es degenerada o cae fuera del fotograma.
         """
-        raise NotImplementedError(
-            "Pendiente: MeanShiftTracker.init (tracking/mean_shift.py). "
-            "Practica 5: cv2.calcHist del canal H + cv2.normalize."
+        height, width = frame.shape[:2]
+        x, y, box_width, box_height = clamp_box(bbox, height, width)
+        if box_width < 2 or box_height < 2:
+            raise ValueError(f"Caja degenerada para iniciar el seguimiento: {bbox}.")
+
+        hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+        patch = hsv[y : y + box_height, x : x + box_width]
+        low, high = HISTOGRAM_RANGE
+        mask = cv2.inRange(
+            patch, np.array(low, dtype=np.uint8), np.array(high, dtype=np.uint8)
         )
+
+        histogram = cv2.calcHist([patch], [0], mask, [self.config.hist_bins], [0, 180])
+        cv2.normalize(histogram, histogram, 0, 255, cv2.NORM_MINMAX)
+
+        self._histogram = histogram
+        self._window = (x, y, box_width, box_height)
 
     def update(
         self,
@@ -78,25 +117,39 @@ class MeanShiftTracker(PlaneTracker):
                 que se entrega la imagen de retroproyeccion.
 
         Returns:
-            La caja desplazada, o None si meanShift no converge.
+            La caja desplazada, o None si el seguidor no esta iniciado.
         """
-        raise NotImplementedError(
-            "Pendiente: MeanShiftTracker.update (tracking/mean_shift.py). "
-            "Practica 5: cv2.calcBackProject + cv2.meanShift."
-        )
+        if not self.is_initialized or self._window is None:
+            return None
 
-    @property
-    def is_initialized(self) -> bool:
-        """True si hay un histograma modelo y una ventana activa."""
-        raise NotImplementedError(
-            "Pendiente: MeanShiftTracker.is_initialized (tracking/mean_shift.py)."
+        hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+        projection = cv2.calcBackProject([hsv], [0], self._histogram, [0, 180], 1)
+        # Fuera los pixeles sin tono fiable: si no, el cielo claro puntua igual
+        # que el avion y la ventana se va con el.
+        low, high = HISTOGRAM_RANGE
+        valid = cv2.inRange(
+            hsv, np.array(low, dtype=np.uint8), np.array(high, dtype=np.uint8)
         )
+        projection = cv2.bitwise_and(projection, projection, mask=valid)
+
+        criteria = (
+            cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT,
+            self.config.meanshift_max_iter,
+            self.config.meanshift_epsilon,
+        )
+        _, window = cv2.meanShift(projection, tuple(self._window), criteria)
+
+        height, width = frame.shape[:2]
+        self._window = clamp_box(window, height, width)
+
+        if recorder is not None and recorder.enabled:
+            recorder.record("retroproyeccion", projection)
+        return self._window
 
     def reset(self) -> None:
         """Olvida el histograma modelo y la ventana."""
-        raise NotImplementedError(
-            "Pendiente: MeanShiftTracker.reset (tracking/mean_shift.py)."
-        )
+        self._histogram = None
+        self._window = None
 
 
-__all__ = ["MeanShiftTracker"]
+__all__ = ["HISTOGRAM_RANGE", "MeanShiftTracker"]

@@ -399,6 +399,11 @@ class TrackingConfig:
     detect_every_k_frames: int = 15
     #: Fotogramas seguidos sin seguimiento valido antes de forzar una deteccion.
     max_frames_lost: int = 10
+    #: Solape minimo (IoU) para considerar que una deteccion nueva es el MISMO
+    #: avion que se venia siguiendo. Es lo que evita que el sistema salte de un
+    #: avion a otro cada K fotogramas cuando hay varios en el apron, que seria
+    #: peor que no detectar.
+    min_track_iou: float = 0.3
 
     # --- Shi-Tomasi (cv2.goodFeaturesToTrack) --------------------------------
     max_corners: int = 100
@@ -413,6 +418,12 @@ class TrackingConfig:
     lk_epsilon: float = 0.03
     #: Puntos validos minimos para dar el seguimiento por bueno.
     min_tracked_points: int = 6
+    #: Limites del cambio de escala por fotograma. La camara del aeropuerto
+    #: hace zoom, asi que la caja tiene que poder crecer y encoger; pero un
+    #: salto brusco en un solo fotograma significa que los puntos se han ido al
+    #: fondo, no que el avion se haya acercado de golpe.
+    min_scale_step: float = 0.92
+    max_scale_step: float = 1.08
 
     # --- meanShift -----------------------------------------------------------
     #: Numero de bins del histograma de tono.
