@@ -227,7 +227,7 @@ python -m pytest -q
 | `security.sequence_fsm` | Máquina de estados del desbloqueo | **Hecho** |
 | `capture.recorder` | Clips con metadatos UTC, disparo por ADS-B | **Hecho** |
 | `capture.frames` | Fotogramas y división por clips | **Hecho** |
-| `detection.classic` | Segmentación del avión por color y morfología | Pendiente |
+| `detection.classic` | Avión como agujero en el cielo | Parcial: solo en vuelo |
 | `detection.coco` | Detector preentrenado | Opcional, pendiente |
 | `tracking.optical_flow` | Lucas-Kanade sobre puntos Shi-Tomasi | Pendiente |
 | `tracking.mean_shift` | meanShift sobre histograma de tono | Pendiente |

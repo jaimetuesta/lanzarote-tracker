@@ -286,18 +286,55 @@ class DetectionConfig:
     #: Backends reconocidos por la fabrica.
     available_backends: Tuple[str, ...] = ("classic", "coco")
 
+    # --- Rotulos fijos del stream --------------------------------------------
+    #: Zonas (x, y, ancho, alto) que el directo tapa siempre con sus rotulos, a
+    #: 1920x1080. Hay que taparlas ANTES de detectar: la de arriba a la derecha
+    #: es la ficha de Flightradar24 e incluye una FOTO DE UN AVION, con la que
+    #: cualquier detector se dispara antes que con el avion de la pista.
+    overlay_regions: Tuple[Tuple[int, int, int, int], ...] = (
+        (0, 0, 380, 120),        # datos del aeropuerto, arriba a la izquierda
+        (1340, 0, 580, 225),     # ficha del vuelo, arriba a la derecha
+        (0, 915, 185, 165),      # logo de WingCam, abajo a la izquierda
+    )
+
     # --- Backend classic -----------------------------------------------------
-    #: Rango HSV del cielo, que se resta para aislar el avion.
-    sky_hsv_range: HsvRange = ((90, 20, 120), (130, 255, 255))
-    #: Area minima y maxima del contorno del avion, en pixeles.
-    min_area: float = 500.0
-    max_area: float = 200000.0
+    #: Rangos HSV del cielo. El avion NO se busca restando el cielo: debajo del
+    #: cielo esta medio aeropuerto. Se busca como un AGUJERO dentro de la
+    #: region de cielo (ver detection/classic.py).
+    #:
+    #: Hacen falta DOS rangos, igual que el rojo de las tarjetas pero por otro
+    #: motivo: el cielo de Lanzarote es unas veces blanco lechoso de calima
+    #: (saturacion muy baja, cualquier tono) y otras azul franco (saturacion
+    #: alta, tono acotado). Un solo rango deja fuera uno de los dos casos.
+    sky_hsv_ranges: Tuple[HsvRange, ...] = (
+        ((0, 0, 110), (179, 95, 255)),      # blanco lechoso, calima
+        ((85, 40, 90), (135, 255, 255)),    # azul
+    )
+    #: Lado del elemento que cierra la region de cielo, como FRACCION del alto
+    #: de la imagen con la que se trabaja. Tiene que ser mayor que el alto del
+    #: avion para que su silueta se rellene y aparezca como agujero. Se da en
+    #: fraccion y no en pixeles porque con el zoom puesto un avion ocupa buena
+    #: parte del encuadre: con un valor fijo de 61 px los aviones grandes, que
+    #: son justo los mas utiles, se escapaban sin detectar.
+    sky_close_fraction: float = 0.28
+    #: Factor por el que se reduce la imagen antes del cierre morfologico. El
+    #: cierre con un kernel grande es caro y la silueta del avion sobrevive de
+    #: sobra a la reduccion.
+    work_scale: float = 0.5
+    #: Area minima y maxima del contorno del avion, en pixeles, a 1920x1080.
+    #: Medido sobre los clips: un avion con el zoom puesto ronda los 50.000 px
+    #: y uno lejano en la pista baja a unos 2.000. Por debajo son postes,
+    #: senales y jirones de nube.
+    min_area: float = 1800.0
+    max_area: float = 400000.0
     morph_kernel_size: Tuple[int, int] = (5, 5)
     morph_open_iterations: int = 1
     morph_close_iterations: int = 3
-    #: Relacion de aspecto admisible de la caja del avion (ancho/alto).
-    min_aspect_ratio: float = 0.3
-    max_aspect_ratio: float = 6.0
+    #: Relacion de aspecto admisible de la caja del avion (ancho/alto). De
+    #: frente es casi cuadrado y de lado muy apaisado, de ahi el rango amplio;
+    #: lo que descarta es lo alargado en VERTICAL, que son postes y antenas.
+    min_aspect_ratio: float = 0.7
+    max_aspect_ratio: float = 8.0
 
     # --- Backend coco (OPCIONAL) ---------------------------------------------
     #: Convencion de indices de clase de COCO que usa el detector elegido. Hay
