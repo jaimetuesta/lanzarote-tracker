@@ -36,6 +36,10 @@ dev = ["pytest", "jupyter"]
 #     pip install -e ".[dl]"
 # para que el entorno base siga siendo el de la asignatura.
 dl = ["torch", "torchvision"]
+# Con GPU NVIDIA conviene instalarlos desde el indice de PyTorch con CUDA, que
+# PyPI no sirve:
+#     pip install torch torchvision --index-url https://download.pytorch.org/whl/cu124
+# En CPU el detector funciona igual pero tarda del orden de veinte veces mas.
 
 [tool.setuptools.packages.find]
 where = ["src"]

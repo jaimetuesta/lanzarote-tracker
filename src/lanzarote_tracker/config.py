@@ -347,12 +347,23 @@ class DetectionConfig:
     #: Confundirlas NO da ningun error: el detector devuelve otra clase
     #: (motocicletas en vez de aviones) y el fallo se manifiesta como "el
     #: detector no funciona". Al elegir modelo hay que fijar esto primero.
-    coco_label_convention: str = "contiguous80"
+    #: El backend implementado usa los modelos preentrenados de torchvision,
+    #: que devuelven los ids ORIGINALES de COCO: ahi `airplane` es la 5.
+    coco_label_convention: str = "paper91"
     #: Indice de la clase `airplane` segun `coco_label_convention`. El test
     #: `test_coco_class_id_matches_its_convention` comprueba que son coherentes.
-    coco_airplane_class_id: int = 4
+    coco_airplane_class_id: int = 5
     coco_confidence_threshold: float = 0.5
-    #: Ruta a los pesos del detector. Vacia hasta elegir modelo.
+    #: Constructor de torchvision.models.detection que se usa. El resnet50 v2
+    #: es el mas preciso de la familia y con GPU va de sobra; en CPU conviene
+    #: bajar a "fasterrcnn_mobilenet_v3_large_fpn", que es mucho mas rapido a
+    #: cambio de perder precision con los aviones pequenos.
+    coco_model: str = "fasterrcnn_resnet50_fpn_v2"
+    #: Usar la GPU si hay una disponible. En CPU el modelo tarda del orden de
+    #: veinte veces mas, que con miles de fotogramas son horas en vez de
+    #: minutos.
+    coco_use_gpu: bool = True
+    #: Ruta a unos pesos propios. Vacia: se usan los preentrenados.
     coco_weights_path: str = ""
 
 

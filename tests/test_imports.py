@@ -84,26 +84,40 @@ def test_deep_learning_backends_can_be_built() -> None:
     )
 
 
-def test_deep_learning_backends_are_not_implemented_yet() -> None:
-    """Usarlos todavia falla, indicando que la linea principal es la clasica."""
+def test_the_cnn_backend_is_not_implemented_yet() -> None:
+    """Usar la CNN todavia falla, indicando que la linea base es `bow`."""
     from dataclasses import replace
 
     import numpy as np
 
     from lanzarote_tracker.classification.factory import create_classifier
     from lanzarote_tracker.config import get_config
-    from lanzarote_tracker.detection.factory import create_detector
 
     config = get_config()
-    frame = np.zeros((64, 64, 3), dtype=np.uint8)
-
-    detector = create_detector(replace(config.detection, backend="coco"))
-    with pytest.raises(NotImplementedError, match="classic"):
-        detector.detect(frame)
-
     classifier = create_classifier(replace(config.classification, backend="cnn"))
     with pytest.raises(NotImplementedError, match="bow"):
-        classifier.predict(frame)
+        classifier.predict(np.zeros((64, 64, 3), dtype=np.uint8))
+
+
+def test_the_coco_backend_says_how_to_install_its_extra() -> None:
+    """Sin torch instalado, `coco` dice como instalarlo en vez de reventar.
+
+    El extra `dl` queda fuera del entorno base a proposito, asi que el caso de
+    usarlo sin tenerlo es normal y merece un mensaje util.
+    """
+    import importlib.util
+    from dataclasses import replace
+
+    import numpy as np
+
+    from lanzarote_tracker.config import get_config
+    from lanzarote_tracker.detection.factory import create_detector
+
+    detector = create_detector(replace(get_config().detection, backend="coco"))
+    if importlib.util.find_spec("torch") is not None:
+        pytest.skip("torch esta instalado: este caso no aplica")
+    with pytest.raises(RuntimeError, match="dl"):
+        detector.detect(np.zeros((64, 64, 3), dtype=np.uint8))
 
 
 def test_classical_backends_remain_the_default() -> None:
