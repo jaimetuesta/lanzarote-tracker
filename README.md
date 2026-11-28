@@ -141,6 +141,7 @@ Todos los scripts aceptan `--help`.
 | `scripts/tune_hsv.py` | Trackbars para ajustar rangos HSV en vivo (H de 0 a 179) | Funciona |
 | `scripts/track_flights.py` | Sigue los vuelos en vivo y registra sus fichas | Funciona |
 | `scripts/prepare_share.py` | Prepara una carpeta ligera de clips para pasarlos | Funciona |
+| `scripts/compare_detectors.py` | Figura de comparación entre backends de detección | Funciona |
 | `scripts/calibrate_camera.py` | Calibra y guarda K, distorsión y RMS | Funciona |
 | `scripts/main.py` | Flujo completo; sin opciones, webcam con FPS | Parcial |
 | `scripts/run_security.py` | Solo el desbloqueo con la webcam | Funciona |
@@ -228,7 +229,7 @@ python -m pytest -q
 | `capture.recorder` | Clips con metadatos UTC, disparo por ADS-B | **Hecho** |
 | `capture.frames` | Fotogramas y división por clips | **Hecho** |
 | `detection.classic` | Avión como agujero en el cielo | Parcial: solo en vuelo |
-| `detection.coco` | Detector preentrenado | Opcional, pendiente |
+| `detection.coco` | Detector preentrenado (torchvision) | **Hecho**, opcional |
 | `tracking.optical_flow` | Lucas-Kanade sobre puntos Shi-Tomasi | Pendiente |
 | `tracking.mean_shift` | meanShift sobre histograma de tono | Pendiente |
 | `tracking.manager` | Detectar cada K + seguir | Pendiente |
