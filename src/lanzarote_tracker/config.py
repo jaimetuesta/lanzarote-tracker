@@ -274,15 +274,25 @@ class DetectionConfig:
     """Parametros de la deteccion del avion y eleccion de backend.
 
     Backends disponibles:
-      - ``classic``: segmentacion propia del avion frente a cielo y pista por
-        color y morfologia. ES EL BACKEND POR DEFECTO y la linea principal.
-      - ``coco``: detector preentrenado (clase ``airplane``). OPCIONAL. El
-        profesor ha aprobado el uso de deep learning, pero el proyecto sigue
-        siendo de vision por ordenador tradicional: este backend es una
-        alternativa con la que comparar en el informe, no el camino principal.
+      - ``coco``: detector preentrenado (clase ``airplane``). ES EL BACKEND POR
+        DEFECTO desde el 28/11/2026, por la medida que hay debajo.
+      - ``classic``: segmentacion propia por color y morfologia. Se conserva
+        como LINEA BASE medida para comparar en el informe, y sigue siendo el
+        unico que funciona sin el extra `dl`.
+
+    POR QUE CAMBIO EL DEFECTO. Comparados sobre los mismos 16 fotogramas de los
+    clips (ver `scripts/compare_detectors.py`): `classic` acierta en unos 5,
+    deja 5 parciales y pone 6 cajas sobre el terminal, el mar o el horizonte;
+    `coco` acierta en 15 de 16 y no se inventa nada en el fotograma sin avion.
+    La diferencia no es de ajuste: `classic` busca el avion como un agujero en
+    la region de cielo y en estos clips la mayoria estan en tierra, donde no
+    hay tal agujero.
+
+    CONSECUENCIA: el sistema deja de funcionar con el entorno base pelado. Hay
+    que instalar el extra con `pip install -e ".[dl]"`.
     """
 
-    backend: str = "classic"
+    backend: str = "coco"
     #: Backends reconocidos por la fabrica.
     available_backends: Tuple[str, ...] = ("classic", "coco")
 

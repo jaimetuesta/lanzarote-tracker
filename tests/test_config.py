@@ -143,11 +143,31 @@ def test_circularity_threshold_is_a_fraction() -> None:
 
 
 # --- Backends ---------------------------------------------------------------
-def test_default_backends_are_the_classic_ones() -> None:
-    """Los backends por defecto son los que NO dependen de deep learning."""
-    config = get_config()
-    assert config.detection.backend == "classic"
-    assert config.classification.backend == "bow"
+def test_the_default_detector_is_coco() -> None:
+    """La deteccion usa `coco` por defecto desde el 28/11/2026.
+
+    Se cambio con la medida delante: sobre los mismos 16 fotogramas, `classic`
+    acertaba en unos 5 y `coco` en 15. No es cuestion de ajuste: `classic`
+    busca el avion como un agujero en la region de cielo y en estos clips la
+    mayoria estan en tierra. Ver scripts/compare_detectors.py.
+    """
+    assert get_config().detection.backend == "coco"
+
+
+def test_the_default_classifier_is_still_bow() -> None:
+    """La clasificacion sigue con `bow`, que es la linea base.
+
+    Aqui NO hay medida que justifique cambiarlo, y sin `bow` entrenado no hay
+    con que comparar la CNN.
+    """
+    assert get_config().classification.backend == "bow"
+
+
+def test_the_classic_detector_is_still_available() -> None:
+    """`classic` se conserva: es la linea base medida del informe y lo unico
+    que funciona sin el extra de deep learning."""
+    detection = get_config().detection
+    assert "classic" in detection.available_backends
 
 
 def test_coco_class_id_matches_its_convention() -> None:

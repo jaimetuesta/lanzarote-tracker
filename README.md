@@ -228,8 +228,8 @@ python -m pytest -q
 | `security.sequence_fsm` | Máquina de estados del desbloqueo | **Hecho** |
 | `capture.recorder` | Clips con metadatos UTC, disparo por ADS-B | **Hecho** |
 | `capture.frames` | Fotogramas y división por clips | **Hecho** |
-| `detection.classic` | Avión como agujero en el cielo | Parcial: solo en vuelo |
-| `detection.coco` | Detector preentrenado (torchvision) | **Hecho**, opcional |
+| `detection.classic` | Avión como agujero en el cielo | Línea base medida |
+| `detection.coco` | Detector preentrenado (torchvision) | **Hecho**, por defecto |
 | `tracking.optical_flow` | Lucas-Kanade sobre puntos Shi-Tomasi | Pendiente |
 | `tracking.mean_shift` | meanShift sobre histograma de tono | Pendiente |
 | `tracking.manager` | Detectar cada K + seguir | Pendiente |

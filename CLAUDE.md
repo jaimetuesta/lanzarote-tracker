@@ -56,9 +56,10 @@ No las reabras sin que te lo pidan.
   detección periódica cada K fotogramas + seguimiento entre detecciones (flujo óptico
   Lucas-Kanade con puntos Shi-Tomasi dentro de la caja, o meanShift sobre histograma de
   tono; ambos de la Práctica 5).
-- **Detección del avión:** dos backends tras una misma interfaz. `classic` (segmentación
-  propia por color y morfología) es el **backend por defecto**; `coco` (detector
-  preentrenado, clase `airplane`) es opcional (ver "Deep learning" más abajo).
+- **Detección del avión:** dos backends tras una misma interfaz. Desde el 28/11/2026 el
+  **backend por defecto es `coco`** (detector preentrenado, clase `airplane`), por la
+  medida que está en "Deep learning" más abajo. `classic` (el avión como agujero en la
+  región de cielo) se conserva como línea base medida para el informe.
 - **Clasificación frente/espaldas:** dos backends tras una interfaz. `bow` (bolsa de
   palabras SIFT + K-means + SVM, Práctica 5 apartado A) es la **línea base**; `cnn` (CNN
   propia) es opcional (ver "Deep learning" más abajo).
@@ -96,20 +97,31 @@ El profesor **aprobó el uso de deep learning** (20/11/2026), con una condición
 sobre todo lo demás: **esto sigue siendo un proyecto de visión por ordenador
 tradicional**. En la práctica:
 
-- **los backends por defecto NO cambian**: siguen siendo `classic` (detección) y `bow`
-  (clasificación). No los cambies;
-- `coco` y `cnn` son **alternativas opcionales** con las que comparar en el informe, no
-  el camino principal;
-- **no se empiezan hasta que la línea clásica esté terminada y medida**. Sin `bow`
-  entrenado no hay con qué comparar la CNN, y la comparación es justamente lo que la
-  hace interesante en la memoria;
-- los frameworks **no entran en el entorno base**: van en el extra opcional
-  `pip install -e ".[dl]"` (ver `pyproject.toml`), para que `environment.yml` siga
-  siendo el entorno de la asignatura;
-- si implementas `coco`, fija antes `config.detection.coco_label_convention`: hay **dos**
-  convenciones de etiquetas de COCO y no coinciden (`airplane` es la 4 en las 80 clases
-  contiguas de YOLO y la 5 en los ids originales que usan los modelos de torchvision).
-  Equivocarse no da ningún error, simplemente devuelve otra clase.
+- **DETECCIÓN: el backend por defecto es `coco` desde el 28/11/2026.** Lo decidió Javier
+  con la medida delante. Comparados sobre los mismos 16 fotogramas
+  (`scripts/compare_detectors.py`): `classic` acierta en unos 5, deja 5 parciales y pone
+  6 cajas sobre el terminal, el mar o el horizonte; `coco` acierta en 15 de 16 y no se
+  inventa nada en el fotograma sin avión. No es cuestión de ajuste: `classic` busca el
+  avión como un agujero en la región de cielo, y en estos clips la mayoría están en
+  tierra, donde no hay tal agujero. **`classic` se conserva y se mantiene funcionando**:
+  es la línea base medida del informe;
+- **CLASIFICACIÓN: el backend por defecto sigue siendo `bow`.** Ahí no hay medida que
+  justifique cambiarlo, y sin `bow` entrenado no hay con qué comparar la CNN. No lo
+  cambies sin medirlo primero;
+- los frameworks siguen fuera de `environment.yml`, en el extra
+  `pip install -e ".[dl]"` (ver `pyproject.toml`). **Pero al ser `coco` el detector por
+  defecto, el extra ya hace falta para ejecutar el sistema**: con el entorno base pelado
+  el detector avisa de cómo instalarlo y no arranca. Con GPU NVIDIA conviene la build de
+  CUDA desde el índice de PyTorch, que PyPI no sirve;
+- `coco` usa los modelos preentrenados de **torchvision**, que devuelven los ids
+  ORIGINALES de COCO: `airplane` es la **5**, no la 4 de las 80 clases contiguas de
+  YOLO. Está en `config.detection.coco_label_convention` y el constructor comprueba que
+  el índice concuerde, porque equivocarse **no da ningún error**: devuelve otra clase.
+  Si algún día se cambia a un modelo de la familia YOLO, hay que cambiar también la
+  convención a `contiguous80`;
+- `coco` encuentra VARIOS aviones cuando los hay. El sistema sigue a uno, así que hace
+  falta una política de selección; lo natural es cruzarla con la ficha de ADS-B, que ya
+  sabe cuál debería estar operando.
 
 Sigue en pie: **no añadas `opencv-contrib-python`**. El proyecto usa solo el paquete base
 de OpenCV; SIFT está en el módulo principal desde la 4.4.

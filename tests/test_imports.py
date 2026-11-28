@@ -120,17 +120,21 @@ def test_the_coco_backend_says_how_to_install_its_extra() -> None:
         detector.detect(np.zeros((64, 64, 3), dtype=np.uint8))
 
 
-def test_classical_backends_remain_the_default() -> None:
-    """Aprobar el deep learning NO cambia los backends por defecto.
+def test_both_detection_backends_can_be_built() -> None:
+    """Los dos backends de deteccion se construyen, sea cual sea el defecto.
 
-    El proyecto sigue siendo de vision por ordenador tradicional: `coco` y
-    `cnn` son alternativas opcionales con las que comparar en el informe.
+    `classic` tiene que seguir funcionando aunque ya no sea el defecto: es la
+    linea base medida del informe y lo unico que corre sin el extra `dl`.
     """
+    from dataclasses import replace
+
     from lanzarote_tracker.config import get_config
+    from lanzarote_tracker.detection.factory import create_detector
 
     config = get_config()
-    assert config.detection.backend == "classic"
-    assert config.classification.backend == "bow"
+    for backend in ("classic", "coco"):
+        detector = create_detector(replace(config.detection, backend=backend))
+        assert detector.name == backend
 
 
 def test_extensions_are_not_implemented() -> None:
