@@ -236,7 +236,7 @@ python -m pytest -q
 | `classification.cnn` | CNN propia | Opcional, pendiente |
 | `classification.arrival_departure` | Llegada o salida | Pendiente |
 | `identification` | ADS-B, adsbdb, OpenSky, emparejamiento, ficha | **Hecho** |
-| `visualization` | Cajas, ficha, FPS incrustado | Pendiente |
+| `visualization` | Cajas, ficha, FPS incrustado | **Hecho** |
 | `extensions` | Las cuatro ampliaciones | Stubs, NO base |
 
 ---

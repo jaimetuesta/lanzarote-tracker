@@ -29,122 +29,18 @@ import cv2
 from lanzarote_tracker.calibration.store import try_load_calibration
 from lanzarote_tracker.calibration.undistort import Undistorter
 from lanzarote_tracker.common.debug import DebugRecorder
-from lanzarote_tracker.common.fps import FpsMeter, draw_fps
+from lanzarote_tracker.common.fps import FpsMeter
 from lanzarote_tracker.common.io_utils import is_quit_key, open_camera
 from lanzarote_tracker.common.log import get_logger, setup_logging
 from lanzarote_tracker.config import AppConfig, get_config
 from lanzarote_tracker.security.card_reader import StableCardReader
 from lanzarote_tracker.security.sequence_fsm import FrameObservation, SequenceFsm
-from lanzarote_tracker.security.types import SecurityState
+from lanzarote_tracker.visualization.hud import draw_security_hud
 
 _logger = get_logger(__name__)
 
 #: Segundos que se muestra el aviso de lectura descartada.
 DISCARD_NOTICE_SECONDS = 2.5
-
-#: Color del texto segun el estado, en BGR.
-STATE_COLORS = {
-    SecurityState.WAITING: (255, 255, 255),
-    SecurityState.READING: (0, 255, 255),
-    SecurityState.CHECKING: (0, 255, 255),
-    SecurityState.UNLOCKED: (0, 255, 0),
-    SecurityState.ERROR: (0, 0, 255),
-    SecurityState.LOCKED: (0, 0, 255),
-}
-
-
-def build_undistorter(config: AppConfig) -> Optional[Undistorter]:
-    """Prepara la correccion de distorsion si hay calibracion guardada.
-
-    Args:
-        config: Configuracion de la aplicacion.
-
-    Returns:
-        El corrector, o None si no se va a corregir.
-    """
-    if not config.security.undistort:
-        return None
-    result = try_load_calibration(config.paths, config.calibration)
-    if result is None:
-        return None
-    try:
-        return Undistorter(result)
-    except Exception as error:  # pragma: no cover - depende del hardware
-        _logger.warning("No se pudo preparar la correccion de distorsion: %s", error)
-        return None
-
-
-def draw_overlay(
-    frame,
-    fsm: SequenceFsm,
-    reader: StableCardReader,
-    fps: float,
-    config: AppConfig,
-    notice: str = "",
-):
-    """Dibuja el estado del desbloqueo sobre una COPIA del fotograma.
-
-    Args:
-        frame: Fotograma de la webcam, que NO se modifica.
-        fsm: Maquina de estados.
-        reader: Lector de tarjetas.
-        fps: FPS actual.
-        config: Configuracion de la aplicacion.
-        notice: Aviso puntual que se muestra por encima del estado.
-
-    Returns:
-        Una copia del fotograma con el estado dibujado.
-    """
-    annotated = draw_fps(frame, fps, config.visualization)
-    height, width = annotated.shape[:2]
-    color = STATE_COLORS.get(fsm.state, (255, 255, 255))
-
-    cv2.putText(
-        annotated,
-        fsm.status_message(),
-        (12, height - 46),
-        cv2.FONT_HERSHEY_SIMPLEX,
-        0.7,
-        color,
-        2,
-        cv2.LINE_AA,
-    )
-
-    if notice:
-        cv2.putText(
-            annotated,
-            notice,
-            (12, height - 72),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.6,
-            (0, 165, 255),
-            2,
-            cv2.LINE_AA,
-        )
-
-    # Progreso de la lectura en curso: es lo que hace entendible la espera.
-    bar_width = int((width - 24) * reader.progress)
-    cv2.rectangle(annotated, (12, height - 30), (width - 12, height - 16), (60, 60, 60), 1)
-    if bar_width > 0:
-        cv2.rectangle(annotated, (12, height - 30), (12 + bar_width, height - 16), color, -1)
-
-    # Caja de la tarjeta que se esta viendo ahora mismo.
-    card = reader.current_card
-    if card is not None and card.bbox is not None:
-        x, y, box_width, box_height = card.bbox
-        cv2.rectangle(annotated, (x, y), (x + box_width, y + box_height), color, 2)
-        cv2.putText(
-            annotated,
-            str(card),
-            (x, max(y - 8, 16)),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.6,
-            color,
-            2,
-            cv2.LINE_AA,
-        )
-    return annotated
-
 
 def run(config: AppConfig) -> int:
     """Ejecuta el bucle de desbloqueo sobre la webcam.
@@ -225,14 +121,24 @@ def run(config: AppConfig) -> int:
                 _logger.info("%s", fsm.status_message())
                 previous_state = state
 
-            notice = (
-                "Retira la tarjeta antes de ensenar la siguiente"
-                if time.monotonic() < discarded_until
-                else ""
-            )
+            card = reader.current_card
             cv2.imshow(
                 window_name,
-                draw_overlay(frame, fsm, reader, meter.tick(), config, notice=notice),
+                draw_security_hud(
+                    frame,
+                    fps=meter.tick(),
+                    state=fsm.state,
+                    status_message=fsm.status_message(),
+                    progress=reader.progress,
+                    bbox=card.bbox if card is not None else None,
+                    card_label=str(card) if card is not None else "",
+                    notice=(
+                        "Retira la tarjeta antes de ensenar la siguiente"
+                        if time.monotonic() < discarded_until
+                        else ""
+                    ),
+                    visualization=config.visualization,
+                ),
             )
 
             if fsm.is_unlocked:
