@@ -143,7 +143,7 @@ Todos los scripts aceptan `--help`.
 | `scripts/prepare_share.py` | Prepara una carpeta ligera de clips para pasarlos | Funciona |
 | `scripts/compare_detectors.py` | Figura de comparación entre backends de detección | Funciona |
 | `scripts/calibrate_camera.py` | Calibra y guarda K, distorsión y RMS | Funciona |
-| `scripts/main.py` | Flujo completo; sin opciones, webcam con FPS | Parcial |
+| `scripts/main.py` | **Flujo completo**: desbloqueo y después el aeropuerto | Funciona |
 | `scripts/run_security.py` | Solo el desbloqueo con la webcam | Funciona |
 | `scripts/record_clips.py` | Graba clips del directo con metadatos | Funciona |
 | `scripts/extract_frames.py` | Extrae fotogramas de los clips | Funciona |
@@ -154,9 +154,28 @@ Todos los scripts aceptan `--help`.
 | `scripts/run_tracker.py` | Detección + seguimiento + clasificación + ficha | Funciona |
 | `scripts/run_live.py` | Lo mismo, pero en directo | **Ampliación** |
 
-`scripts/main.py` sigue siendo parcial: arranca sin error y avisa de lo que todavía no
-encadena. `scripts/run_live.py` es una **ampliación**, no alcance base: el sistema que
-se evalúa trabaja sobre clips grabados.
+`scripts/run_live.py` es una **ampliación**, no alcance base: el sistema que se evalúa
+trabaja sobre clips grabados.
+
+### Probar el sistema completo
+
+Una sola orden encadena las dos mitades: el desbloqueo con la webcam y, solo si se
+consigue, el aeropuerto.
+
+```bash
+python scripts/main.py                       # tarjetas y después el clip más reciente
+python scripts/main.py data/clips/CLIP.mp4   # tarjetas y después ese clip
+python scripts/main.py --live                # tarjetas y después el directo (ampliación)
+python scripts/main.py --skip-unlock CLIP    # solo el aeropuerto
+python scripts/main.py --security            # solo el desbloqueo
+```
+
+La secuencia de tarjetas es **círculo rojo → triángulo verde → cuadrado azul → pentágono
+amarillo**. Hay que apartar cada tarjeta antes de enseñar la siguiente, y la secuencia se
+comprueba entera al final: si fallas, no te dice en cuál.
+
+Si no se consigue el desbloqueo, el tracker **no se ejecuta**. Es la razón de ser del
+bloque de seguridad.
 
 Orden de trabajo habitual:
 
