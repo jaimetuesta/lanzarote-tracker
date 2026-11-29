@@ -284,6 +284,14 @@ tradicional**. En la práctica:
   fotograma a fotograma se ve a camara lenta. `run_tracker.py` reproduce a la velocidad
   real saltando con `grab()` lo que no da tiempo a procesar, igual que el directo; con
   `--no-realtime` se procesan todos, que es lo que interesa al escribir video.
+- **`main.py` enseña un MENU tras el desbloqueo** (29/11/2026): clip grabado, vídeo
+  propio o directo, y se vuelve al menú al terminar cada pase para poder enseñar varios
+  casos sin repetir las tarjetas. La opción de vídeo propio abre el selector de archivos
+  con tkinter y cae a pedir la ruta por teclado si no hay escritorio. **Avisa antes de
+  empezar** de que sin el JSON de metadatos no habrá ficha de vuelo y de que las zonas
+  que se tapan son las de los rótulos de Flightradar24. Sin terminal interactiva
+  (`sys.stdin.isatty()`) no hay menú: se coge el clip por defecto, para que siga
+  sirviendo desde un script.
 - **El clip por defecto de `main.py` NO es el mas reciente.** De los 191, 25 no tienen
   avion y 63 lo tienen solo rodando de perfil: cogiendo el ultimo salia uno de esos casi
   la mitad de las veces y el sistema parecia roto haciendo lo correcto. Se coge el mas

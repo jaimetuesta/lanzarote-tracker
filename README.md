@@ -143,7 +143,7 @@ Todos los scripts aceptan `--help`.
 | `scripts/prepare_share.py` | Prepara una carpeta ligera de clips para pasarlos | Funciona |
 | `scripts/compare_detectors.py` | Figura de comparación entre backends de detección | Funciona |
 | `scripts/calibrate_camera.py` | Calibra y guarda K, distorsión y RMS | Funciona |
-| `scripts/main.py` | **Flujo completo**: desbloqueo y después el aeropuerto | Funciona |
+| `scripts/main.py` | **Flujo completo**: desbloqueo, menú y aeropuerto | Funciona |
 | `scripts/run_security.py` | Solo el desbloqueo con la webcam | Funciona |
 | `scripts/record_clips.py` | Graba clips del directo con metadatos | Funciona |
 | `scripts/extract_frames.py` | Extrae fotogramas de los clips | Funciona |
@@ -162,15 +162,41 @@ trabaja sobre clips grabados.
 ### Probar el sistema completo
 
 Una sola orden encadena las dos mitades: el desbloqueo con la webcam y, solo si se
-consigue, el aeropuerto.
+consigue, un menú para elegir qué mirar.
 
 ```bash
-python scripts/main.py                       # tarjetas y después el clip más reciente
-python scripts/main.py data/clips/CLIP.mp4   # tarjetas y después ese clip
-python scripts/main.py --live                # tarjetas y después el directo (ampliación)
-python scripts/main.py --skip-unlock CLIP    # solo el aeropuerto
+python scripts/main.py
+```
+
+```
+   Qué quieres ver?
+     [1] Un clip grabado        de los que tienen avión
+     [2] Un vídeo tuyo          que el sistema no ha visto nunca
+     [3] El directo             AMPLIACIÓN, necesita internet
+     [q] Salir
+```
+
+La opción **[1]** lista los clips que tienen avión de frente o de espaldas, del más
+reciente al menos — no los 191, porque 25 no tienen avión y 63 lo tienen solo rodando de
+perfil. La **[2]** abre el selector de archivos del sistema (o pide la ruta si no hay
+escritorio) y acepta cualquier vídeo; avisa de lo que no va a funcionar antes de empezar.
+Al terminar cada pase se vuelve al menú, así que se pueden enseñar varios casos seguidos
+sin repetir el desbloqueo.
+
+Para saltárselo y ir directo a algo:
+
+```bash
+python scripts/main.py data/clips/CLIP.mp4   # tarjetas y después ese vídeo
+python scripts/main.py --live                # tarjetas y después el directo
+python scripts/main.py --skip-unlock         # el menú, sin tarjetas
 python scripts/main.py --security            # solo el desbloqueo
 ```
+
+**Un vídeo de fuera funciona, con dos límites que el sistema te dice al elegirlo.** Sin
+su JSON de metadatos no hay marca de tiempo UTC, y sin ella no se puede cruzar con ADS-B:
+verás el avión pero no su ficha. Y las tres esquinas que se tapan para detectar son las
+de los rótulos fijos de Flightradar24, así que en un vídeo de otra procedencia se tapará
+lo que haya ahí.
 
 La secuencia de tarjetas es **círculo rojo → triángulo verde → cuadrado azul → pentágono
 amarillo**. Hay que apartar cada tarjeta antes de enseñar la siguiente, y la secuencia se

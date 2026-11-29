@@ -213,3 +213,183 @@ def test_the_frame_is_shrunk_only_for_the_window(config: AppConfig) -> None:
     assert fit_to_width(big, config).shape[1] == config.visualization.display_max_width
     # Lo que ya cabe no se toca, ni siquiera para copiarlo.
     assert fit_to_width(small, config) is small
+
+
+# ---------------------------------------------------------------------------
+# Menu de eleccion
+# ---------------------------------------------------------------------------
+from main import (  # noqa: E402
+    ClipChoice,
+    clip_choices,
+    clip_time,
+    parse_clip_choice,
+    parse_menu_choice,
+    resolve_video,
+    warn_about,
+)
+
+
+def test_the_recording_time_is_read_from_the_name() -> None:
+    """La hora esta en el nombre, asi que no hace falta abrir nada."""
+    assert clip_time("clip_20261128T155107Z") == "28/11 15:51 UTC"
+
+
+def test_a_name_without_a_timestamp_is_shown_as_it_is() -> None:
+    """Un video de fuera no sigue ese formato y no se inventa una hora."""
+    assert clip_time("mi_video") == "mi_video"
+    assert clip_time("clip_loquesea") == "clip_loquesea"
+
+
+def test_the_menu_understands_its_keys() -> None:
+    """Las tres opciones y la salida."""
+    assert parse_menu_choice("1") == "clip"
+    assert parse_menu_choice("2") == "file"
+    assert parse_menu_choice(" 3 ") == "live"
+    assert parse_menu_choice("Q") == "quit"
+
+
+def test_the_menu_does_not_guess_what_it_does_not_understand() -> None:
+    """Ante algo raro se vuelve a preguntar en vez de elegir por el usuario."""
+    assert parse_menu_choice("7") is None
+    assert parse_menu_choice("") is None
+
+
+def test_the_clip_is_chosen_by_its_number() -> None:
+    """Se elige por el numero que se enseña en la lista."""
+    choices = [
+        ClipChoice(Path("a.mp4"), "front", "28/11 15:51 UTC"),
+        ClipChoice(Path("b.mp4"), "back", "28/11 15:31 UTC"),
+    ]
+
+    assert parse_clip_choice("2", choices) == Path("b.mp4")
+
+
+def test_a_number_out_of_the_list_chooses_nothing() -> None:
+    """Un numero que no esta no elige el primero por si acaso."""
+    choices = [ClipChoice(Path("a.mp4"), "front", "hoy")]
+
+    assert parse_clip_choice("0", choices) is None
+    assert parse_clip_choice("5", choices) is None
+    assert parse_clip_choice("", choices) is None
+    assert parse_clip_choice("si", choices) is None
+
+
+def test_a_pasted_path_with_quotes_works(tmp_path: Path) -> None:
+    """Copiar una ruta en Windows la trae entrecomillada.
+
+    Args:
+        tmp_path: Directorio temporal de pytest.
+    """
+    video = tmp_path / "mi video.mp4"
+    video.write_bytes(b"")
+
+    assert resolve_video(f'  "{video}"  ') == video
+    assert resolve_video(str(video)) == video
+
+
+def test_a_path_that_is_not_a_file_resolves_to_nothing(tmp_path: Path) -> None:
+    """Ni una ruta vacia ni una carpeta ni un fichero que no esta.
+
+    Args:
+        tmp_path: Directorio temporal de pytest.
+    """
+    assert resolve_video("") is None
+    assert resolve_video("   ") is None
+    assert resolve_video(str(tmp_path)) is None
+    assert resolve_video(str(tmp_path / "no_existe.mp4")) is None
+
+
+def test_a_video_without_metadata_is_announced(
+    config: AppConfig, tmp_path: Path, caplog
+) -> None:
+    """Sin JSON no hay ficha de vuelo, y se dice antes de empezar.
+
+    Es mejor avisarlo que dejar que parezca un fallo del sistema.
+
+    Args:
+        config: Configuracion de la aplicacion.
+        tmp_path: Directorio temporal de pytest.
+        caplog: Captura de los mensajes de log de pytest.
+    """
+    video = tmp_path / "ajeno.mp4"
+    video.write_bytes(b"")
+
+    with caplog.at_level("WARNING"):
+        warn_about(video, config)
+
+    assert any("SIN ficha de vuelo" in line for line in caplog.messages)
+
+
+def test_a_clip_with_its_metadata_says_nothing(
+    config: AppConfig, tmp_path: Path, caplog
+) -> None:
+    """Un clip del proyecto no genera avisos de metadatos.
+
+    Args:
+        config: Configuracion de la aplicacion.
+        tmp_path: Directorio temporal de pytest.
+        caplog: Captura de los mensajes de log de pytest.
+    """
+    video = tmp_path / "clip_20261128T155107Z.mp4"
+    video.write_bytes(b"")
+    video.with_suffix(config.capture.metadata_suffix).write_text("{}", encoding="utf-8")
+
+    with caplog.at_level("WARNING"):
+        warn_about(video, config)
+
+    assert not any("ficha de vuelo" in line for line in caplog.messages)
+
+
+def test_the_menu_only_offers_clips_with_a_plane(
+    config: AppConfig, tmp_path: Path
+) -> None:
+    """Ofrecer los 191 seria ofrecer sobre todo pista vacia.
+
+    Args:
+        config: Configuracion de la aplicacion.
+        tmp_path: Directorio temporal de pytest.
+    """
+    clips = tmp_path / "clips"
+    clips.mkdir()
+    annotations = tmp_path / "annotations"
+    annotations.mkdir()
+    for name in ("clip_a", "clip_b", "clip_z"):
+        (clips / f"{name}{config.capture.clip_extension}").write_bytes(b"")
+    (annotations / config.classification.annotations_filename).write_text(
+        """clip,label,frames,labelled_at
+clip_a,front,12,2026-11-29T00:00:00Z
+clip_b,unclear,12,2026-11-29T00:00:00Z
+clip_z,no_plane,12,2026-11-29T00:00:00Z
+""",
+        encoding="utf-8",
+    )
+    other = replace(
+        config, paths=replace(config.paths, clips=clips, annotations=annotations)
+    )
+
+    offered = clip_choices(other)
+
+    assert [choice.path.stem for choice in offered] == ["clip_a"]
+
+
+def test_without_labels_the_menu_offers_the_most_recent(
+    config: AppConfig, tmp_path: Path
+) -> None:
+    """Sin etiquetas no hay forma de filtrar, y se ofrecen los ultimos.
+
+    Args:
+        config: Configuracion de la aplicacion.
+        tmp_path: Directorio temporal de pytest.
+    """
+    clips = tmp_path / "clips"
+    clips.mkdir()
+    for name in ("clip_a", "clip_b"):
+        (clips / f"{name}{config.capture.clip_extension}").write_bytes(b"")
+    other = replace(
+        config,
+        paths=replace(config.paths, clips=clips, annotations=tmp_path / "vacio"),
+    )
+
+    offered = clip_choices(other)
+
+    assert [choice.path.stem for choice in offered] == ["clip_b", "clip_a"]
