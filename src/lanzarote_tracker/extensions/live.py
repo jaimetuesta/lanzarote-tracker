@@ -43,9 +43,10 @@ from __future__ import annotations
 
 import threading
 import time
+from collections import deque
 from dataclasses import dataclass, field, replace
 from enum import Enum
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
 
 import cv2
 import numpy as np
@@ -653,13 +654,25 @@ class FlightBoard:
 class FrameGrabber:
     """Lee el stream en un hilo y se queda solo con el ultimo fotograma.
 
-    POR QUE DESCARTAR FOTOGRAMAS ES LO CORRECTO. El detector tarda mas que los
-    33 ms que separan dos fotogramas del directo. Si se leyera en el mismo
-    bucle que se procesa, la captura iria acumulando un bufer y la imagen en
-    pantalla se quedaria cada vez mas atras: a los cinco minutos se estaria
-    viendo un avion que ya no esta. Tirando lo que no da tiempo a procesar, lo
-    que se ve es siempre lo que esta pasando ahora. Cuantos se tiran se cuenta
-    y se escribe en el log, porque es la medida de si el sistema va en vivo.
+    POR QUE HACE FALTA UN HILO. El detector tarda mas que los 16 ms que separan
+    dos fotogramas del directo. Si se leyera en el mismo bucle que se procesa,
+    la captura iria acumulando un bufer y la imagen se quedaria cada vez mas
+    atras: a los cinco minutos se estaria viendo un avion que ya no esta.
+
+    POR QUE GUARDA UNA COLA Y NO SOLO EL ULTIMO. Porque YouTube no entrega el
+    directo de forma continua, sino a RAFAGAS: medido sobre 60 s, el 99 % de
+    las lecturas vuelven en menos de 5 ms y trece de ellas tardan mas de 100 ms
+    y suman 52 de los 60 segundos. Llegan unos 300 fotogramas de golpe y luego
+    no hay nada durante unos 4,6 s.
+
+    Con solo el ultimo, entre dos fotogramas procesados pasaban unos 300 del
+    directo, cinco segundos de vuelo, y Lucas-Kanade --hecho para
+    desplazamientos pequenos entre fotogramas CONSECUTIVOS-- no podia seguir
+    nada. Con la cola se procesan los fotogramas seguidos de cada rafaga, que
+    es como el seguimiento funciona de verdad, a cambio de ir unos segundos por
+    detras. La cola tiene tope (`config.queue_frames`), asi que el retraso esta
+    acotado y los fotogramas que no caben se tiran; cuantos se tiran se cuenta,
+    porque es la medida de cuanto material se esta dejando pasar.
 
     El bucle esta partido en :meth:`pump`, que hace UNA lectura, de modo que se
     puede probar entero sin hilos, sin red y sin esperas.
@@ -694,10 +707,9 @@ class FrameGrabber:
         self._clock = clock
         self._sleep = sleep
         self._capture: Optional[Any] = None
-        self._frame: Optional[Image] = None
+        self._frames: Deque[Tuple[int, Image]] = deque(maxlen=config.queue_frames)
         self._produced: int = 0
         self._delivered: int = 0
-        self._last_delivered: int = 0
         self._last_frame_at: float = clock()
         self._lock = threading.Lock()
         # Aviso de que hay fotograma nuevo. SIN ESTO el bucle principal tiene
@@ -755,8 +767,10 @@ class FrameGrabber:
             return False
 
         with self._lock:
-            self._frame = frame
             self._produced += 1
+            # El deque tiene tope: al llenarse tira el mas antiguo solo, que
+            # es justo lo que hay que hacer para no acumular retraso.
+            self._frames.append((self._produced, frame))
             self._last_frame_at = self._clock()
         self._ready.set()
         return True
@@ -805,30 +819,41 @@ class FrameGrabber:
                 pass
             self._capture = None
 
-    def latest(self, timeout: float = 0.0) -> Optional[Tuple[int, Image]]:
-        """Devuelve el ultimo fotograma, solo si es uno que no se ha procesado.
+    def next_frame(self, timeout: float = 0.0) -> Optional[Tuple[int, Image]]:
+        """Devuelve el fotograma mas antiguo que queda por procesar.
+
+        EL MAS ANTIGUO Y NO EL MAS NUEVO. Asi el bucle recorre los fotogramas
+        SEGUIDOS de cada rafaga, que es con lo que el seguimiento por flujo
+        optico funciona. El retraso no se dispara porque la cola tiene tope: lo
+        que no cabe lo tira el propio deque, y entonces se salta hacia delante.
 
         Args:
-            timeout: Segundos que se espera a que llegue uno nuevo. Con 0 se
-                vuelve enseguida. ESPERAR AQUI, y no sondear con `sleep` en el
-                bucle, es lo que evita la penalizacion del temporizador de
-                Windows: ver el comentario de `_ready`.
+            timeout: Segundos que se espera a que llegue uno. Con 0 se vuelve
+                enseguida. ESPERAR AQUI, y no sondear con `sleep` en el bucle,
+                es lo que evita la penalizacion del temporizador de Windows:
+                ver el comentario de `_ready`.
 
         Returns:
             El par (numero de fotograma, imagen), o None si no hay ninguno
-            nuevo. Devolver None en vez de repetir el anterior es lo que
-            permite al bucle principal esperar en vez de procesar dos veces la
-            misma imagen.
+            pendiente.
         """
         if timeout > 0:
             self._ready.wait(timeout)
         with self._lock:
-            if self._frame is None or self._produced == self._last_delivered:
+            if not self._frames:
+                self._ready.clear()
                 return None
-            self._ready.clear()
-            self._last_delivered = self._produced
+            index, frame = self._frames.popleft()
+            if not self._frames:
+                self._ready.clear()
             self._delivered += 1
-            return self._produced, self._frame
+            return index, frame
+
+    @property
+    def pending(self) -> int:
+        """Fotogramas en cola esperando a ser procesados."""
+        with self._lock:
+            return len(self._frames)
 
     # --- Hilo ----------------------------------------------------------------
     def start(self) -> None:
@@ -1227,6 +1252,7 @@ class LivePipeline:
             return "No se proceso ningun fotograma."
         dropped = self._grabber.dropped if self._grabber is not None else 0
         read = self._grabber.produced if self._grabber is not None else stats.processed
+        pending = self._grabber.pending if self._grabber is not None else 0
         return (
             f"{stats.processed} fotogramas procesados de {read} leidos "
             f"({round(100 * dropped / read) if read else 0} % descartados), "
@@ -1234,7 +1260,7 @@ class LivePipeline:
             f"{round(100 * stats.tracked / stats.processed)} % seguimiento, "
             f"{round(100 * stats.parked / stats.processed)} % avion parado, "
             f"{round(100 * stats.empty / stats.processed)} % sin avion. "
-            f"{stats.episodes} episodios."
+            f"{stats.episodes} episodios, {pending} en cola."
         )
 
 

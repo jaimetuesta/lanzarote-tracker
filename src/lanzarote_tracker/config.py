@@ -785,6 +785,30 @@ class LiveConfig:
     reconnect_backoff_seconds: float = 2.0
     #: Tope de esa espera, para no acabar esperando minutos.
     max_backoff_seconds: float = 30.0
+    #: Fotogramas que el hilo lector guarda esperando a ser procesados.
+    #:
+    #: POR QUE HAY COLA Y NO SOLO EL ULTIMO, MEDIDO EL 29/11/2026. YouTube no
+    #: entrega el directo de forma continua: lo manda a RAFAGAS. Medido sobre
+    #: 60 s, el 99 % de las lecturas vuelven en menos de 5 ms --se esta
+    #: vaciando un segmento ya descargado-- y 13 lecturas tardan mas de 100 ms
+    #: y entre ellas suman 52 de los 60 segundos. Es decir: llegan unos 300
+    #: fotogramas de golpe y despues no hay NADA durante unos 4,6 s.
+    #:
+    #: Quedandose solo con el ultimo, entre dos fotogramas procesados pasaban
+    #: unos 300 del directo, o sea cinco segundos de vuelo. Lucas-Kanade esta
+    #: hecho para desplazamientos pequenos entre fotogramas CONSECUTIVOS, asi
+    #: que con saltos asi no sigue nada: que el log dijera "86 % seguimiento"
+    #: no significaba que la caja fuera buena, solo que devolvia una.
+    #:
+    #: Con cola, el bucle procesa los fotogramas SEGUIDOS de cada rafaga, que
+    #: es para lo que el seguimiento esta hecho, y cada episodio reune del
+    #: orden de tres veces mas votos. Lo que se paga es ir unos segundos por
+    #: detras, que en un sistema que clasifica e identifica --no que
+    #: reacciona-- es barato.
+    #:
+    #: 30 fotogramas son medio segundo de directo y unos 83 MB a 720p. Subirlo
+    #: da mas continuidad y mas retraso, y cuesta memoria en proporcion.
+    queue_frames: int = 30
     #: Segundos que el bucle principal espera a que entre un fotograma nuevo.
     #:
     #: SE ESPERA, NO SE SONDEA. La primera version daba vueltas con

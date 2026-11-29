@@ -199,8 +199,10 @@ def run(
 
             # Se ESPERA al aviso del hilo lector en vez de sondear: sondear
             # con `sleep` cuesta unos 15 ms por vuelta en Windows, y eso se
-            # comia mas tiempo que todo el procesamiento junto.
-            latest = grabber.latest(timeout=config.live.frame_wait_seconds)
+            # comia mas tiempo que todo el procesamiento junto. Y se coge el
+            # fotograma mas ANTIGUO pendiente, para recorrer seguidos los de
+            # cada rafaga: ver `FrameGrabber`.
+            latest = grabber.next_frame(timeout=config.live.frame_wait_seconds)
             if latest is None:
                 moment = time.monotonic()
                 if grabber.is_stale() and moment - last_stale_warning > 10.0:

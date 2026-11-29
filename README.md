@@ -326,7 +326,7 @@ Resuelve tres cosas que en diferido no existen:
 
 | Problema | Cómo se resuelve |
 |---|---|
-| El detector no sigue el ritmo del directo | Un hilo lee sin parar y **se queda solo con el último fotograma**; los demás se descartan y se cuentan. Si se leyera en el bucle de proceso, la imagen se iría quedando minutos atrás. |
+| El detector no sigue el ritmo del directo | Un hilo lee sin parar y guarda una **cola** de fotogramas; el bucle procesa los **seguidos** de cada ráfaga. YouTube entrega el directo a ráfagas: ~300 fotogramas de golpe y luego 4,6 s sin nada. Quedarse solo con el último dejaba saltos de cinco segundos entre fotogramas, que el flujo óptico no puede seguir. |
 | No hay final del que agregar los votos | El directo se parte en **episodios**: empiezan cuando aparece un avión y acaban cuando deja de verse 45 fotogramas. Al cerrarse se reinician los votos. Un episodio es el equivalente en vivo de un clip, así que la regla de decisión es la misma que se mide en el informe. |
 | Qué vuelo es el que se ve | Aquí **no hace falta cruzar horas**: ADS-B dice qué aviones operan *ahora*. Se elige la ficha compatible con lo que ha visto la cámara y, si ninguna lo es, **no se muestra ficha** en vez de enseñar una que la contradiga. |
 
@@ -336,6 +336,12 @@ seguimiento ADS-B y guarda las fichas igual que aquel.
 El vídeo anotado se escribe **contra el reloj**: cada fotograma se repite o se descarta
 hasta cuadrar con el tiempo real, así que dura lo que duró la sesión. Medir el ritmo y
 confiar en él no funciona — no es constante, y una pasada empezó a 5,9 FPS y acabó a 3,3.
+
+El directo se pide a **720p** (los clips se siguen grabando a 1080p): decodificar 1080p a
+60 fps se comía el 57 % de un núcleo y hacía que *todas* las etapas fueran tres veces más
+lentas. Con eso, la cola de ráfaga y el bucle esperando un aviso en vez de sondear, se
+pasó de 421 a **1.246 fotogramas procesados** en 150 s, y de 10 a **126 votos** por
+decisión.
 
 **Limitación conocida.** La reconexión salta cuando `cv2.VideoCapture.read()` devuelve
 fallo, que es lo que hace FFMPEG cuando el directo se corta. Si en vez de fallar se

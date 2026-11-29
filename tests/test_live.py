@@ -334,11 +334,14 @@ class FakeCapture:
         self.released = True
 
 
-def test_only_the_latest_frame_survives(live_config: LiveConfig) -> None:
-    """Leer tres y procesar uno deja los otros dos por el camino.
+def test_the_frames_of_a_burst_are_processed_in_order(
+    live_config: LiveConfig,
+) -> None:
+    """Se recorren los fotogramas SEGUIDOS, no solo el ultimo.
 
-    Es el comportamiento que se quiere: lo que se ve es lo que esta pasando
-    ahora, no lo que paso mientras el detector pensaba.
+    Es lo que necesita el flujo optico: entre dos fotogramas procesados tiene
+    que haber un desplazamiento pequeno. Quedandose con el ultimo de cada
+    rafaga, el salto era de unos 300 fotogramas del directo.
 
     Args:
         live_config: Configuracion del directo.
@@ -348,17 +351,39 @@ def test_only_the_latest_frame_survives(live_config: LiveConfig) -> None:
 
     for _ in range(3):
         assert grabber.pump()
-    latest = grabber.latest()
 
-    assert latest is not None
-    index, frame = latest
-    assert index == 3
-    assert int(frame[0, 0, 0]) == 3
-    assert grabber.dropped == 2
+    entregados = [grabber.next_frame() for _ in range(3)]
+
+    assert [item[0] for item in entregados] == [1, 2, 3]
+    assert [int(item[1][0, 0, 0]) for item in entregados] == [1, 2, 3]
+    assert grabber.dropped == 0
 
 
-def test_the_same_frame_is_not_processed_twice(live_config: LiveConfig) -> None:
-    """Sin fotograma nuevo, `latest` devuelve None en vez de repetir.
+def test_the_queue_has_a_limit_so_the_lag_does_not_grow(
+    live_config: LiveConfig,
+) -> None:
+    """Lo que no cabe se tira: asi el retraso esta acotado.
+
+    Args:
+        live_config: Configuracion del directo.
+    """
+    config = replace(live_config, queue_frames=4)
+    capture = FakeCapture(frames=20)
+    grabber = FrameGrabber(lambda: capture, config, sleep=lambda _: None)
+
+    for _ in range(10):
+        grabber.pump()
+
+    assert grabber.pending == 4
+    # Se entrega el mas antiguo de los que quedan, no el primero que entro.
+    assert grabber.next_frame()[0] == 7
+    assert grabber.produced == 10
+
+
+def test_an_empty_queue_gives_nothing_instead_of_repeating(
+    live_config: LiveConfig,
+) -> None:
+    """Vaciada la cola, `next_frame` devuelve None en vez de repetir.
 
     Args:
         live_config: Configuracion del directo.
@@ -367,8 +392,8 @@ def test_the_same_frame_is_not_processed_twice(live_config: LiveConfig) -> None:
     grabber = FrameGrabber(lambda: capture, live_config, sleep=lambda _: None)
     grabber.pump()
 
-    assert grabber.latest() is not None
-    assert grabber.latest() is None
+    assert grabber.next_frame() is not None
+    assert grabber.next_frame() is None
 
 
 def test_a_broken_stream_is_reopened(live_config: LiveConfig) -> None:
@@ -1204,7 +1229,7 @@ def test_waiting_for_a_frame_returns_as_soon_as_it_arrives(
     grabber.pump()
 
     start = clock.monotonic()
-    latest = grabber.latest(timeout=5.0)
+    latest = grabber.next_frame(timeout=5.0)
 
     assert latest is not None
     assert clock.monotonic() - start < 0.5
@@ -1225,5 +1250,5 @@ def test_waiting_without_a_frame_gives_up_after_the_timeout(
     grabber = FrameGrabber(lambda: capture, live_config, sleep=lambda _: None)
 
     start = clock.monotonic()
-    assert grabber.latest(timeout=0.2) is None
+    assert grabber.next_frame(timeout=0.2) is None
     assert 0.15 < clock.monotonic() - start < 1.0

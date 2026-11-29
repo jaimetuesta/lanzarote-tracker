@@ -48,11 +48,32 @@ en `config.LiveConfig`, porque la regla de no repartir valores mágicos manda ig
 decisiones salen de haberlo ejecutado contra el directo y mirar el vídeo**, no de
 suponer:
 
-- **Se descartan fotogramas a propósito.** El detector tarda más que los 33 ms entre
-  fotogramas. Si se leyera en el bucle de proceso, `cv2.VideoCapture` iría acumulando
-  buffer y a los minutos se estaría viendo un avión que ya no está. `FrameGrabber` lee en
-  un hilo y **se queda solo con el último**; cuántos se tiran se cuenta y se escribe,
-  porque es la medida de si el sistema va en vivo.
+- **El hilo lector guarda una COLA, no solo el último fotograma** (medido el
+  29/11/2026). Hace falta un hilo porque el detector tarda más que los 16 ms entre
+  fotogramas y leer en el bucle de proceso acumularía buffer. Pero quedarse solo con el
+  último era un error: **YouTube entrega el directo a ráfagas**. Sobre 60 s, el 99 % de
+  las lecturas vuelven en menos de 5 ms y trece tardan más de 100 ms sumando **52 de los
+  60 segundos** — llegan unos 300 fotogramas de golpe y luego nada durante ~4,6 s. Con
+  solo el último, entre dos fotogramas procesados pasaban 300 del directo, o sea cinco
+  segundos de vuelo, y **Lucas-Kanade no puede seguir un salto así**: que el log dijera
+  «86 % seguimiento» no significaba que la caja fuera buena, solo que devolvía una.
+  Con cola (`live.queue_frames`, 30 ≈ medio segundo y 83 MB a 720p) se recorren los
+  fotogramas **seguidos** de cada ráfaga. Medido: de 421 a **1.246 fotogramas** en 150 s,
+  y de 10-12 a **126 votos** por decisión. Se paga ir medio segundo por detrás, acotado
+  porque la cola tiene tope.
+- **El directo se pide a 720p, los clips se siguen grabando a 1080p.** Decodificar
+  1080p60 cuesta 9,5 ms por fotograma y el hilo lector se comía el 57 % de un núcleo sin
+  parar; con la CPU así, **todas** las etapas iban tres veces más lentas (125 ms por
+  fotograma frente a 43 sobre un clip). A 720p el cómputo baja a 57 ms. `CaptureConfig.
+  max_height` no se toca: es la resolución con la que están medidos el dataset y la
+  comparación de detectores.
+- **El bucle principal ESPERA un aviso, no sondea.** Sondeaba con `time.sleep(0.005)` y
+  en Windows la resolución del temporizador hace que eso duerma ~15 ms: se iba 210 ms por
+  fotograma esperando, más que todo el trabajo junto, y era **peor cuanto más rápido**
+  fuera el pipeline, porque llegaba antes a sondear.
+- **El detector NO es el cuello de botella**, por si alguien lo mide y se asusta: en
+  caliente son 114 ms por llamada y entra cada 15 fotogramas, o sea 8 ms por fotograma.
+  Si te sale 1.270 ms es que has promediado la primera llamada, que carga cuDNN.
 - **El directo se parte en EPISODIOS.** Sobre un clip, `PhaseDecider` acumula los votos de
   principio a fin porque el clip entero es un avión. En directo no hay final: los votos de
   una salida se sumarían a los de la llegada siguiente. Un episodio empieza cuando aparece
