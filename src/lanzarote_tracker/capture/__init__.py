@@ -6,9 +6,11 @@ from lanzarote_tracker.capture.frames import (
     SPLIT_NAMES,
     extract_all_frames,
     extract_frames,
+    folds_to_splits,
     frame_offset_seconds,
     read_splits,
     split_by_clip,
+    stratified_folds,
     write_splits,
 )
 from lanzarote_tracker.capture.recorder import (
@@ -31,9 +33,11 @@ __all__ = [
     "SPLIT_NAMES",
     "extract_all_frames",
     "extract_frames",
+    "folds_to_splits",
     "frame_offset_seconds",
     "read_splits",
     "split_by_clip",
+    "stratified_folds",
     "write_splits",
     "ClipMetadata",
     "build_clip_name",

@@ -19,9 +19,11 @@ import pytest
 from lanzarote_tracker.capture.frames import (
     SPLIT_NAMES,
     extract_frames,
+    folds_to_splits,
     frame_offset_seconds,
     read_splits,
     split_by_clip,
+    stratified_folds,
     write_splits,
 )
 from lanzarote_tracker.capture.recorder import (
@@ -544,3 +546,105 @@ def test_a_class_with_too_few_clips_is_reported(
 
     with pytest.raises(ValueError, match="'back'"):
         split_by_clip(sorted(labels), classification_config, labels)
+
+
+# --- Pliegues de la validacion cruzada ---------------------------------------
+
+
+def _fold_labels(front: int, back: int) -> dict:
+    """Etiquetas de prueba con dos clases desiguales.
+
+    Args:
+        front: Clips de la clase mayoritaria.
+        back: Clips de la minoritaria.
+
+    Returns:
+        Un diccionario clip -> etiqueta.
+    """
+    labels = {f"clip_f{index:03d}": "front" for index in range(front)}
+    labels.update({f"clip_b{index:03d}": "back" for index in range(back)})
+    return labels
+
+
+def test_every_clip_falls_in_exactly_one_fold() -> None:
+    """Cada clip se mide una sola vez: esa es la razon de ser de los pliegues."""
+    labels = _fold_labels(50, 20)
+
+    folds = stratified_folds(sorted(labels), labels, 5, 42)
+    placed = [clip for fold in folds for clip in fold]
+
+    assert len(folds) == 5
+    assert sorted(placed) == sorted(labels)
+    assert len(placed) == len(set(placed))
+
+
+def test_the_folds_keep_the_proportion_of_each_class() -> None:
+    """Ningun pliegue se queda sin la clase minoritaria.
+
+    Sin estratificar, un pliegue podria no tener ninguna y su exactitud
+    equilibrada mediria otra cosa que la de los demas.
+    """
+    labels = _fold_labels(50, 20)
+
+    folds = stratified_folds(sorted(labels), labels, 5, 42)
+
+    for fold in folds:
+        minority = sum(1 for clip in fold if labels[clip] == "back")
+        assert 3 <= minority <= 5
+
+
+def test_the_folds_are_reproducible_and_depend_on_the_seed() -> None:
+    """La misma semilla da los mismos pliegues y otra semilla da otros."""
+    labels = _fold_labels(50, 20)
+
+    assert stratified_folds(sorted(labels), labels, 5, 42) == stratified_folds(
+        sorted(labels), labels, 5, 42
+    )
+    assert stratified_folds(sorted(labels), labels, 5, 42) != stratified_folds(
+        sorted(labels), labels, 5, 7
+    )
+
+
+def test_a_class_with_fewer_clips_than_folds_is_reported() -> None:
+    """Pedir mas pliegues que clips de la clase minoritaria se avisa.
+
+    Dejaria algun pliegue sin esa clase, que es justo lo que la
+    estratificacion evita.
+    """
+    labels = _fold_labels(50, 3)
+
+    with pytest.raises(ValueError, match="'back'"):
+        stratified_folds(sorted(labels), labels, 5, 42)
+
+
+def test_fewer_than_two_folds_is_reported() -> None:
+    """Con un solo pliegue no hay nada con que entrenar."""
+    labels = _fold_labels(10, 10)
+
+    with pytest.raises(ValueError, match="2 pliegues"):
+        stratified_folds(sorted(labels), labels, 1, 42)
+
+
+def test_training_and_test_never_share_a_clip() -> None:
+    """El pliegue reservado no aparece en el entrenamiento.
+
+    Es la condicion que hace valido el numero: un clip de entrenamiento medido
+    luego daria recortes casi identicos a los vistos.
+    """
+    labels = _fold_labels(50, 20)
+    folds = stratified_folds(sorted(labels), labels, 5, 42)
+
+    for index in range(len(folds)):
+        train, test = folds_to_splits(folds, index)
+        assert not set(train) & set(test)
+        assert sorted(train + test) == sorted(labels)
+        assert tuple(test) == folds[index]
+
+
+def test_an_impossible_fold_index_is_reported() -> None:
+    """Reservar un pliegue que no existe falla en vez de medir de menos."""
+    labels = _fold_labels(50, 20)
+    folds = stratified_folds(sorted(labels), labels, 5, 42)
+
+    with pytest.raises(IndexError):
+        folds_to_splits(folds, 5)

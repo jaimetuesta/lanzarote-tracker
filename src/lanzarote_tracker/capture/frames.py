@@ -258,6 +258,112 @@ def _shuffle_split(
     return {name: tuple(sorted(splits[name])) for name in SPLIT_NAMES}
 
 
+def stratified_folds(
+    clip_names: Sequence[str],
+    labels: Dict[str, str],
+    folds: int,
+    seed: int,
+) -> Tuple[Tuple[str, ...], ...]:
+    """Reparte los clips en pliegues para la validacion cruzada.
+
+    POR QUE HACE FALTA ESTO SI YA HAY `split_by_clip`. Una sola division deja
+    el resultado del informe colgando de los clips que cayeron en test: con 26
+    clips de test y 4 de la clase minoritaria, mover un clip de sitio cambia su
+    acierto 25 puntos. En la validacion cruzada cada clip se mide exactamente
+    una vez, asi que el numero sale de los 165 y ademas se puede acompanar de
+    su desviacion entre pliegues, que es la que dice si el numero es solido.
+
+    El reparto es POR CLIPS COMPLETOS, igual que el de `split_by_clip`, y
+    estratificado: cada clase se baraja por separado y se va repartiendo en
+    rueda entre los pliegues, asi que todos reciben una proporcion parecida de
+    cada clase. Sin estratificar, un pliegue entero podria quedarse sin la
+    clase minoritaria y su exactitud equilibrada mediria otra cosa que la de
+    los demas.
+
+    Args:
+        clip_names: Nombres de los clips disponibles.
+        labels: Etiqueta de cada clip.
+        folds: Numero de pliegues.
+        seed: Semilla del barajado.
+
+    Returns:
+        Una tupla con los clips de cada pliegue, cada una ordenada por nombre.
+
+    Raises:
+        ValueError: Si `folds` es menor que 2, si hay menos clips que pliegues
+            o si alguna clase tiene menos clips que pliegues.
+    """
+    if folds < 2:
+        raise ValueError(
+            f"La validacion cruzada necesita al menos 2 pliegues y se piden {folds}."
+        )
+
+    names = sorted(set(clip_names))
+    if len(names) < folds:
+        raise ValueError(
+            f"Hay {len(names)} clips y se piden {folds} pliegues. Baja los "
+            "pliegues o etiqueta mas clips con "
+            "`python scripts/label_orientation.py`."
+        )
+
+    groups: Dict[str, List[str]] = {}
+    for name in names:
+        groups.setdefault(labels.get(name, ""), []).append(name)
+
+    buckets: List[List[str]] = [[] for _ in range(folds)]
+    # El reparto en rueda empieza donde lo dejo la clase anterior: si todas
+    # empezaran por el pliegue 0, los restos de todas se acumularian en los
+    # primeros y los ultimos quedarian mas pequenos.
+    start = 0
+    for offset, label in enumerate(sorted(groups)):
+        group = list(groups[label])
+        if len(group) < folds:
+            raise ValueError(
+                f"La clase {label!r} tiene {len(group)} clips y se piden "
+                f"{folds} pliegues, asi que algun pliegue se quedaria sin "
+                "ninguno y su exactitud equilibrada no seria comparable. Usa "
+                f"como mucho {len(group)} pliegues o etiqueta mas clips."
+            )
+        # Una semilla por clase derivada de la misma, igual que en el reparto
+        # de train/val/test: si no, todas las clases se barajarian igual.
+        random.Random(seed + offset).shuffle(group)
+        for index, name in enumerate(group):
+            buckets[(start + index) % folds].append(name)
+        start = (start + len(group)) % folds
+
+    return tuple(tuple(sorted(bucket)) for bucket in buckets)
+
+
+def folds_to_splits(
+    folds: Sequence[Sequence[str]],
+    held_out: int,
+) -> Tuple[Tuple[str, ...], Tuple[str, ...]]:
+    """Separa un pliegue como test y junta los demas como entrenamiento.
+
+    No hay particion de validacion: en la validacion cruzada los hiperparametros
+    ya estan fijados de antes (se ajustaron mirando `val` en
+    `scripts/train_classifier.py`) y lo que se mide aqui es como de estable es
+    el resultado. Ajustarlos dentro de cada pliegue pediria una validacion
+    cruzada anidada, que con 165 clips no compensa.
+
+    Args:
+        folds: Pliegues devueltos por :func:`stratified_folds`.
+        held_out: Indice del pliegue que se reserva para medir.
+
+    Returns:
+        Los clips de entrenamiento y los de prueba.
+
+    Raises:
+        IndexError: Si el indice no corresponde a ningun pliegue.
+    """
+    if not 0 <= held_out < len(folds):
+        raise IndexError(
+            f"El pliegue {held_out} no existe: hay {len(folds)}."
+        )
+    train = [name for index, fold in enumerate(folds) if index != held_out for name in fold]
+    return tuple(sorted(train)), tuple(folds[held_out])
+
+
 def write_splits(
     splits: Dict[str, Tuple[str, ...]],
     paths: PathsConfig,
@@ -344,6 +450,8 @@ __all__ = [
     "extract_frames",
     "extract_all_frames",
     "split_by_clip",
+    "stratified_folds",
+    "folds_to_splits",
     "write_splits",
     "read_splits",
     "frame_offset_seconds",

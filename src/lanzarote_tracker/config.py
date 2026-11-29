@@ -537,6 +537,16 @@ class ClassificationConfig:
     #: fotogramas del mismo clip son casi identicos y contaminarian la validacion.
     split_ratios: Tuple[float, float, float] = (0.7, 0.15, 0.15)
     split_by: str = "clip"
+    #: Pliegues de la validacion cruzada (`scripts/cross_validate.py`).
+    #:
+    #: POR QUE SE MIDE TAMBIEN ASI. Una sola division deja el numero del
+    #: informe colgando de que clips cayeron en test: son 26 clips y solo 4 de
+    #: la clase minoritaria, asi que mover uno de sitio cambia su acierto 25
+    #: puntos. Con la validacion cruzada cada clip se mide una vez y el numero
+    #: sale de los 165, con su desviacion entre pliegues al lado. El tope son
+    #: los clips de la clase minoritaria: con menos clips que pliegues, algun
+    #: pliegue se quedaria sin ella.
+    cv_folds: int = 5
 
     # --- Logica llegada/salida -----------------------------------------------
     #: Sentido de uso de la pista, que junto a frente/espaldas decide si el

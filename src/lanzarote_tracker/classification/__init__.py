@@ -19,6 +19,13 @@ from lanzarote_tracker.classification.base import Orientation, OrientationClassi
 from lanzarote_tracker.classification.bow import BowOrientationClassifier
 from lanzarote_tracker.classification.cnn import CnnOrientationClassifier
 from lanzarote_tracker.classification.factory import create_classifier
+from lanzarote_tracker.classification.metrics import (
+    balanced_accuracy,
+    by_clip,
+    confusion,
+    majority_baseline,
+    mean_and_deviation,
+)
 
 __all__ = [
     "ClipLabel",
@@ -35,4 +42,9 @@ __all__ = [
     "BowOrientationClassifier",
     "CnnOrientationClassifier",
     "create_classifier",
+    "balanced_accuracy",
+    "by_clip",
+    "confusion",
+    "majority_baseline",
+    "mean_and_deviation",
 ]

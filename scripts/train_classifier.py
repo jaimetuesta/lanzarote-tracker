@@ -3,20 +3,26 @@
 Entrena sobre la particion de train, ajusta mirando val y da el resultado
 final sobre test, que no se toca hasta el final.
 
-COMO SE MIDE, Y POR QUE ASI. Las clases son desiguales (75 clips de frente y
-27 de espaldas), asi que la precision a secas enganaria: decir siempre "de
-frente" ya acierta el 73,5 %. Por eso se dan tres numeros y no uno:
+COMO SE MIDE, Y POR QUE ASI. Las clases son desiguales, asi que la precision a
+secas enganaria: decir siempre la mayoritaria ya acierta bastante. Por eso se
+dan tres numeros y no uno:
 
 - el acierto por RECORTE, que es lo que el clasificador decide de verdad;
 - el acierto por CLIP, agregando por mayoria los recortes de cada clip, que es
-  como decide el sistema entero (`PhaseDecider` pide varios fotogramas
-  coherentes antes de pronunciarse);
+  como decide el sistema entero (la misma regla que usa `PhaseDecider` en
+  marcha, margen incluido);
 - y la exactitud EQUILIBRADA, que es la media de los aciertos de cada clase y
   por tanto no se deja engañar por la clase mayoritaria.
 
 Los tres se comparan siempre con la referencia de decir siempre la clase
 mayoritaria, que es el minimo que hay que batir para que el clasificador
-aporte algo.
+aporte algo. El calculo esta en
+:mod:`lanzarote_tracker.classification.metrics`, compartido con
+`scripts/cross_validate.py`.
+
+OJO CON EL NUMERO QUE SALE DE AQUI. Es el de UNA division concreta, y el test
+son 26 clips. Para el informe, el numero bueno es el de
+`python scripts/cross_validate.py`, que mide los 165 clips y da la desviacion.
 
 Uso::
 
@@ -29,107 +35,26 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import replace
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, Optional, Sequence
 
 from lanzarote_tracker.capture.frames import read_splits
 from lanzarote_tracker.classification.annotations import ClipLabel, load_labels
 from lanzarote_tracker.classification.base import OrientationClassifier
-from lanzarote_tracker.classification.dataset import load_split, majority_label
+from lanzarote_tracker.classification.dataset import load_split
 from lanzarote_tracker.classification.factory import create_classifier
+from lanzarote_tracker.classification.metrics import (
+    abstention_rate,
+    accuracy,
+    balanced_accuracy,
+    by_clip,
+    class_recalls,
+    confusion,
+    majority_baseline,
+)
 from lanzarote_tracker.common.log import get_logger, setup_logging
 from lanzarote_tracker.config import AppConfig, get_config
 
 _logger = get_logger(__name__)
-
-
-def majority_baseline(labels: Sequence[str]) -> Tuple[str, float]:
-    """Calcula la referencia de decir siempre la clase mayoritaria.
-
-    Args:
-        labels: Etiquetas verdaderas.
-
-    Returns:
-        La clase mayoritaria y el acierto que da repetirla siempre.
-    """
-    counts: Dict[str, int] = {}
-    for label in labels:
-        counts[label] = counts.get(label, 0) + 1
-    best = max(counts, key=lambda name: counts[name])
-    return best, counts[best] / float(len(labels))
-
-
-def balanced_accuracy(truth: Sequence[str], predicted: Sequence[str]) -> float:
-    """Media de los aciertos de cada clase.
-
-    Se calcula a mano, en vez de con sklearn, para que quede claro en el
-    informe que es exactamente: por cada clase, cuantos de los suyos acerto, y
-    luego la media de esos aciertos sin ponderar por cuantos habia.
-
-    Args:
-        truth: Etiquetas verdaderas.
-        predicted: Predicciones.
-
-    Returns:
-        La exactitud equilibrada, de 0 a 1.
-    """
-    recalls: List[float] = []
-    for name in sorted(set(truth)):
-        total = sum(1 for item in truth if item == name)
-        hits = sum(1 for real, guess in zip(truth, predicted) if real == name and guess == name)
-        if total:
-            recalls.append(hits / float(total))
-    return sum(recalls) / len(recalls) if recalls else 0.0
-
-
-def confusion(truth: Sequence[str], predicted: Sequence[str]) -> Dict[Tuple[str, str], int]:
-    """Cuenta los aciertos y los fallos de cada combinacion.
-
-    Args:
-        truth: Etiquetas verdaderas.
-        predicted: Predicciones.
-
-    Returns:
-        Un diccionario (verdadera, predicha) -> veces.
-    """
-    matrix: Dict[Tuple[str, str], int] = {}
-    for real, guess in zip(truth, predicted):
-        matrix[(real, guess)] = matrix.get((real, guess), 0) + 1
-    return matrix
-
-
-def by_clip(
-    clips: Sequence[str],
-    truth: Sequence[str],
-    predicted: Sequence[str],
-    margin: float = 0.0,
-) -> Tuple[List[str], List[str]]:
-    """Agrega las predicciones de cada clip por mayoria.
-
-    Es LA MISMA REGLA que usa `PhaseDecider` en marcha, margen incluido: medir
-    con una regla y ejecutar con otra haria que el numero del informe no
-    describiera el sistema.
-
-    Args:
-        clips: Clip del que sale cada recorte.
-        truth: Etiqueta verdadera de cada recorte.
-        predicted: Prediccion de cada recorte.
-        margin: Ventaja minima del lider sobre el segundo.
-
-    Returns:
-        La etiqueta verdadera y la predicha de cada clip, en el mismo orden.
-        La predicha es la cadena vacia cuando el clip se queda sin mayoria.
-    """
-    grouped: Dict[str, List[str]] = {}
-    real: Dict[str, str] = {}
-    for clip, label, guess in zip(clips, truth, predicted):
-        grouped.setdefault(clip, []).append(guess)
-        real[clip] = label
-
-    names = sorted(grouped)
-    return (
-        [real[clip] for clip in names],
-        [majority_label(grouped[clip], margin) or "" for clip in names],
-    )
 
 
 def shown(label: str) -> str:
@@ -156,8 +81,7 @@ def report(title: str, truth: Sequence[str], predicted: Sequence[str]) -> None:
         _logger.warning("%s: no hay nada que medir.", title)
         return
 
-    hits = sum(1 for real, guess in zip(truth, predicted) if real == guess)
-    accuracy = hits / float(len(truth))
+    score = accuracy(truth, predicted)
     best, baseline = majority_baseline(truth)
     # Abstenerse NO es acertar, pero tampoco es el mismo error que decir lo
     # contrario: en el informe hay que separarlo.
@@ -168,21 +92,24 @@ def report(title: str, truth: Sequence[str], predicted: Sequence[str]) -> None:
     # acierta el 100 % de una clase y el 0 % de la otra. Esa es la comparacion
     # que vale, y por eso se escriben las dos en la misma linea.
     _logger.info("%s (%d):", title, len(truth))
-    _logger.info("   acierto              %5.1f %%   (referencia %s: %.1f %%)", 100 * accuracy, best, 100 * baseline)
+    _logger.info("   acierto              %5.1f %%   (referencia %s: %.1f %%)", 100 * score, best, 100 * baseline)
     _logger.info("   exactitud equilibr.  %5.1f %%   (referencia %s: 50.0 %%)", 100 * balanced_accuracy(truth, predicted), best)
     if abstained:
         _logger.info(
             "   sin mayoria          %5.1f %%   (%d de %d, no se pronuncia)",
-            100 * abstained / len(truth),
+            100 * abstention_rate(predicted),
             abstained,
             len(truth),
         )
-    for name in sorted(set(truth)):
+    for name, recall in sorted(class_recalls(truth, predicted).items()):
         total = sum(1 for item in truth if item == name)
-        correct = sum(
-            1 for real, guess in zip(truth, predicted) if real == name and guess == name
+        _logger.info(
+            "   %-6s acierta %3d de %3d  (%5.1f %%)",
+            name,
+            int(round(recall * total)),
+            total,
+            100 * recall,
         )
-        _logger.info("   %-6s acierta %3d de %3d  (%5.1f %%)", name, correct, total, 100 * correct / total)
 
 
 def evaluate(
