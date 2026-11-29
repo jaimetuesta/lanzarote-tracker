@@ -1,0 +1,438 @@
+"""Tests del clasificador de orientacion y de su dataset.
+
+Las imagenes de prueba son sinteticas pero CON TEXTURA: SIFT busca esquinas y
+gradientes, asi que sobre un rectangulo liso no encuentra nada y los tests no
+probarian el pipeline sino el caso degenerado.
+"""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from pathlib import Path
+from typing import List, Tuple
+
+import cv2
+import numpy as np
+import pytest
+
+from lanzarote_tracker.classification.annotations import ClipLabel
+from lanzarote_tracker.classification.bow import BowOrientationClassifier
+from lanzarote_tracker.classification.dataset import (
+    CROP_EXTENSION,
+    crop_box,
+    crops_by_clip,
+    load_split,
+    majority_label,
+    save_crop,
+)
+from lanzarote_tracker.classification.factory import create_classifier
+from lanzarote_tracker.config import ClassificationConfig, PathsConfig, get_config
+
+Image = np.ndarray
+
+
+@pytest.fixture()
+def classification() -> ClassificationConfig:
+    """Configuracion pequena, para que los tests no tarden.
+
+    Returns:
+        La configuracion con un vocabulario diminuto.
+    """
+    return replace(
+        get_config().classification,
+        vocabulary_size=8,
+        kmeans_restarts=2,
+        vocabulary_max_descriptors=5000,
+    )
+
+
+def textured_patch(seed: int, bright: bool) -> Image:
+    """Crea un recorte con textura, separable de los de la otra clase.
+
+    Args:
+        seed: Semilla, para que cada recorte sea distinto.
+        bright: Si las formas van claras sobre oscuro o al reves.
+
+    Returns:
+        Un recorte BGR de 96x140.
+    """
+    generator = np.random.default_rng(seed)
+    background, ink = ((20, 235) if bright else (235, 20))
+    patch = np.full((96, 140, 3), background, dtype=np.uint8)
+    for _ in range(9):
+        x, y = int(generator.integers(5, 110)), int(generator.integers(5, 70))
+        if bright:
+            cv2.rectangle(patch, (x, y), (x + 22, y + 18), (ink, ink, ink), -1)
+        else:
+            cv2.circle(patch, (x, y), 11, (ink, ink, ink), -1)
+    return cv2.GaussianBlur(patch, (3, 3), 0)
+
+
+@pytest.fixture()
+def training_set() -> Tuple[List[Image], List[str]]:
+    """Un conjunto de entrenamiento minimo con las dos clases.
+
+    Returns:
+        Los recortes y sus etiquetas.
+    """
+    images: List[Image] = []
+    labels: List[str] = []
+    for index in range(10):
+        images.append(textured_patch(index, bright=True))
+        labels.append("front")
+        images.append(textured_patch(100 + index, bright=False))
+        labels.append("back")
+    return images, labels
+
+
+# ---------------------------------------------------------------------------
+# bow: SIFT + K-means + SVM
+# ---------------------------------------------------------------------------
+def test_sift_finds_descriptors_in_a_textured_patch(
+    classification: ClassificationConfig,
+) -> None:
+    """Un recorte con textura da descriptores de 128 componentes.
+
+    Args:
+        classification: Configuracion de clasificacion.
+    """
+    classifier = BowOrientationClassifier(classification)
+
+    descriptors = classifier.extract_descriptors(textured_patch(0, bright=True))
+
+    assert descriptors is not None
+    assert descriptors.shape[1] == 128
+
+
+def test_a_flat_patch_has_no_descriptors(classification: ClassificationConfig) -> None:
+    """Sobre un recorte liso SIFT no encuentra nada y se avisa con None.
+
+    Pasa de verdad: un avion blanco pequeno contra el cielo puede quedar casi
+    sin gradientes. Devolver None en vez de reventar deja que `fit` lo
+    descarte y siga.
+
+    Args:
+        classification: Configuracion de clasificacion.
+    """
+    classifier = BowOrientationClassifier(classification)
+
+    assert classifier.extract_descriptors(np.full((80, 80, 3), 128, dtype=np.uint8)) is None
+
+
+def test_an_empty_patch_is_rejected(classification: ClassificationConfig) -> None:
+    """Un recorte vacio se avisa en vez de dar un error raro de OpenCV.
+
+    Args:
+        classification: Configuracion de clasificacion.
+    """
+    classifier = BowOrientationClassifier(classification)
+
+    with pytest.raises(ValueError, match="vacio"):
+        classifier.extract_descriptors(np.zeros((0, 10, 3), dtype=np.uint8))
+
+
+def test_the_histogram_is_normalised(
+    classification: ClassificationConfig, training_set: Tuple[List[Image], List[str]]
+) -> None:
+    """El histograma suma 1, asi que no depende de cuantos puntos haya.
+
+    Es el motivo de normalizarlo: un recorte grande da muchos mas descriptores
+    que uno pequeno y, sin normalizar, el SVM aprenderia el tamano del recorte
+    en vez de la orientacion.
+
+    Args:
+        classification: Configuracion de clasificacion.
+        training_set: Recortes y etiquetas.
+    """
+    images, labels = training_set
+    classifier = BowOrientationClassifier(classification)
+    classifier.fit(images, labels)
+
+    histogram = classifier.build_histogram(classifier.extract_descriptors(images[0]))
+
+    assert histogram.shape == (classification.vocabulary_size,)
+    assert histogram.sum() == pytest.approx(1.0)
+
+
+def test_a_patch_without_descriptors_gives_an_empty_histogram(
+    classification: ClassificationConfig, training_set: Tuple[List[Image], List[str]]
+) -> None:
+    """Sin descriptores el histograma es todo ceros, no un error.
+
+    Args:
+        classification: Configuracion de clasificacion.
+        training_set: Recortes y etiquetas.
+    """
+    images, labels = training_set
+    classifier = BowOrientationClassifier(classification)
+    classifier.fit(images, labels)
+
+    histogram = classifier.build_histogram(None)
+
+    assert histogram.shape == (classification.vocabulary_size,)
+    assert not histogram.any()
+
+
+def test_the_classifier_learns_two_separable_classes(
+    classification: ClassificationConfig, training_set: Tuple[List[Image], List[str]]
+) -> None:
+    """Con dos clases claramente distintas, acierta lo que ya ha visto.
+
+    No mide la calidad del modelo, solo que el pipeline entero esta bien
+    conectado: SIFT, vocabulario, histograma y SVM.
+
+    Args:
+        classification: Configuracion de clasificacion.
+        training_set: Recortes y etiquetas.
+    """
+    images, labels = training_set
+    classifier = BowOrientationClassifier(classification)
+    classifier.fit(images, labels)
+
+    predictions = [classifier.predict(image).label for image in images]
+    hits = sum(1 for real, guess in zip(labels, predictions) if real == guess)
+
+    assert hits >= int(0.9 * len(labels))
+
+
+def test_the_confidence_grows_away_from_the_boundary(
+    classification: ClassificationConfig, training_set: Tuple[List[Image], List[str]]
+) -> None:
+    """La confianza va de 0,5 (en la frontera) hacia 1 (lejos de ella).
+
+    Args:
+        classification: Configuracion de clasificacion.
+        training_set: Recortes y etiquetas.
+    """
+    images, labels = training_set
+    classifier = BowOrientationClassifier(classification)
+    classifier.fit(images, labels)
+
+    for image in images:
+        confidence = classifier.predict(image).confidence
+        assert 0.5 <= confidence <= 1.0
+
+
+def test_predicting_before_training_says_so(classification: ClassificationConfig) -> None:
+    """Sin entrenar, el mensaje dice como entrenarlo.
+
+    Args:
+        classification: Configuracion de clasificacion.
+    """
+    classifier = BowOrientationClassifier(classification)
+
+    assert not classifier.is_fitted
+    with pytest.raises(RuntimeError, match="train_classifier"):
+        classifier.predict(textured_patch(0, bright=True))
+
+
+def test_training_with_a_single_class_is_rejected(
+    classification: ClassificationConfig,
+) -> None:
+    """Con una sola orientacion no hay nada que distinguir.
+
+    Args:
+        classification: Configuracion de clasificacion.
+    """
+    classifier = BowOrientationClassifier(classification)
+    images = [textured_patch(index, bright=True) for index in range(4)]
+
+    with pytest.raises(ValueError, match="orientaciones|clase"):
+        classifier.fit(images, ["front"] * 4)
+
+
+def test_mismatched_images_and_labels_are_rejected(
+    classification: ClassificationConfig,
+) -> None:
+    """Una etiqueta por recorte, y si no se avisa.
+
+    Args:
+        classification: Configuracion de clasificacion.
+    """
+    classifier = BowOrientationClassifier(classification)
+    images = [textured_patch(index, bright=True) for index in range(4)]
+
+    with pytest.raises(ValueError, match="etiqueta por recorte"):
+        classifier.fit(images, ["front", "back"])
+
+
+def test_a_saved_model_predicts_the_same_after_loading(
+    classification: ClassificationConfig,
+    training_set: Tuple[List[Image], List[str]],
+    tmp_path: Path,
+) -> None:
+    """Guardar y cargar no cambia lo que el clasificador decide.
+
+    Args:
+        classification: Configuracion de clasificacion.
+        training_set: Recortes y etiquetas.
+        tmp_path: Directorio temporal.
+    """
+    images, labels = training_set
+    trained = BowOrientationClassifier(classification)
+    trained.fit(images, labels)
+    before = [trained.predict(image).label for image in images]
+    trained.save(tmp_path)
+
+    loaded = BowOrientationClassifier(classification)
+    loaded.load(tmp_path)
+
+    assert loaded.is_fitted
+    assert [loaded.predict(image).label for image in images] == before
+
+
+def test_loading_a_model_that_is_not_there_says_how_to_train_it(
+    classification: ClassificationConfig, tmp_path: Path
+) -> None:
+    """Sin modelo guardado, el mensaje dice como crearlo.
+
+    Args:
+        classification: Configuracion de clasificacion.
+        tmp_path: Directorio temporal.
+    """
+    classifier = BowOrientationClassifier(classification)
+
+    with pytest.raises(FileNotFoundError, match="train_classifier"):
+        classifier.load(tmp_path)
+
+
+def test_the_factory_builds_bow(classification: ClassificationConfig) -> None:
+    """La fabrica devuelve el backend que dice la configuracion.
+
+    Args:
+        classification: Configuracion de clasificacion.
+    """
+    assert create_classifier(replace(classification, backend="bow")).name == "bow"
+
+
+# ---------------------------------------------------------------------------
+# dataset: recortes y agregacion por clip
+# ---------------------------------------------------------------------------
+def test_a_box_is_cropped_from_the_frame() -> None:
+    """El recorte sale de donde dice la caja."""
+    frame = np.zeros((100, 200, 3), dtype=np.uint8)
+    frame[20:60, 30:90] = 255
+
+    crop = crop_box(frame, (30, 20, 60, 40))
+
+    assert crop.shape[:2] == (40, 60)
+    assert crop.all()
+
+
+def test_a_box_that_sticks_out_is_clipped() -> None:
+    """Una caja que se sale del fotograma se ajusta en vez de dar vacio.
+
+    El seguidor puede devolver una caja que se sale cuando el avion esta
+    saliendo del encuadre; recortarla sin ajustar daria un array vacio y el
+    fallo aparecerla mucho despues, dentro de SIFT.
+    """
+    frame = np.full((100, 200, 3), 128, dtype=np.uint8)
+
+    crop = crop_box(frame, (180, 90, 60, 40))
+
+    assert crop.shape[0] > 0 and crop.shape[1] > 0
+    assert crop.shape[:2] == (10, 20)
+
+
+def test_a_box_entirely_outside_the_frame_is_rejected() -> None:
+    """Una caja que no toca el fotograma se avisa."""
+    frame = np.zeros((100, 200, 3), dtype=np.uint8)
+
+    with pytest.raises(ValueError, match="ningun pixel"):
+        crop_box(frame, (500, 500, 30, 30))
+
+
+def test_a_margin_grows_the_crop() -> None:
+    """El margen agranda el recorte por los cuatro lados."""
+    frame = np.full((200, 200, 3), 128, dtype=np.uint8)
+
+    tight = crop_box(frame, (80, 80, 40, 40))
+    padded = crop_box(frame, (80, 80, 40, 40), margin=0.25)
+
+    assert padded.shape[0] > tight.shape[0]
+    assert padded.shape[1] > tight.shape[1]
+
+
+def test_crops_are_saved_and_grouped_by_clip(tmp_path: Path) -> None:
+    """Los recortes se guardan por clip y se recuperan en orden.
+
+    Args:
+        tmp_path: Directorio temporal.
+    """
+    paths = replace(get_config().paths, crops=tmp_path / "crops")
+    image = textured_patch(0, bright=True)
+    for stem in ("frame_000060", "frame_000000", "frame_000030"):
+        save_crop(image, "clip_A", stem, paths)
+    save_crop(image, "clip_B", "frame_000000", paths)
+
+    grouped = crops_by_clip(paths)
+
+    assert sorted(grouped) == ["clip_A", "clip_B"]
+    assert [path.name for path in grouped["clip_A"]] == [
+        f"frame_000000{CROP_EXTENSION}",
+        f"frame_000030{CROP_EXTENSION}",
+        f"frame_000060{CROP_EXTENSION}",
+    ]
+
+
+def test_a_split_loads_its_crops_with_the_clip_label(tmp_path: Path) -> None:
+    """Cada recorte llega con la etiqueta de SU clip y con el clip de origen.
+
+    El clip de origen hace falta para medir por clip: sin el, un clip con
+    muchos fotogramas pesaria mas que otro en la media.
+
+    Args:
+        tmp_path: Directorio temporal.
+    """
+    paths = replace(get_config().paths, crops=tmp_path / "crops")
+    labels = {
+        "clip_A": ClipLabel("clip_A", "front", 2),
+        "clip_B": ClipLabel("clip_B", "back", 1),
+    }
+    save_crop(textured_patch(0, bright=True), "clip_A", "frame_000000", paths)
+    save_crop(textured_patch(1, bright=True), "clip_A", "frame_000030", paths)
+    save_crop(textured_patch(2, bright=False), "clip_B", "frame_000000", paths)
+
+    images, names, sources = load_split(["clip_A", "clip_B"], labels, paths)
+
+    assert len(images) == len(names) == len(sources) == 3
+    assert names == ["front", "front", "back"]
+    assert sources == ["clip_A", "clip_A", "clip_B"]
+
+
+def test_a_clip_without_crops_is_simply_absent(tmp_path: Path) -> None:
+    """Un clip sin recortes no rompe la carga de la particion.
+
+    Args:
+        tmp_path: Directorio temporal.
+    """
+    paths = replace(get_config().paths, crops=tmp_path / "crops")
+    labels = {"clip_A": ClipLabel("clip_A", "front", 1)}
+    save_crop(textured_patch(0, bright=True), "clip_A", "frame_000000", paths)
+
+    images, names, _ = load_split(["clip_A", "clip_sin_recortes"], labels, paths)
+
+    assert len(images) == 1
+    assert names == ["front"]
+
+
+@pytest.mark.parametrize(
+    ("votes", "expected"),
+    [
+        (["front", "front", "back"], "front"),
+        (["back", "back", "front"], "back"),
+        (["front"], "front"),
+        ([], None),
+        # Empate: gana la primera por orden alfabetico, para que no dependa
+        # del orden en que llegaron las predicciones.
+        (["front", "back"], "back"),
+    ],
+)
+def test_the_clip_decides_by_majority(votes: List[str], expected: str) -> None:
+    """El clip se queda con la orientacion mas votada por sus recortes.
+
+    Args:
+        votes: Predicciones de los recortes.
+        expected: Lo que debe salir.
+    """
+    assert majority_label(votes) == expected

@@ -1,41 +1,128 @@
-"""Construye el dataset de orientacion y su division train/val/test.
+"""Saca los recortes del avion y reparte los clips en train, val y test.
 
 La division es SIEMPRE por clips completos, nunca por fotogramas: dos
 fotogramas consecutivos del mismo clip son casi identicos y repartirlos entre
-particiones inflaria las metricas.
+particiones inflaria las metricas. Ademas se reparte cada clase por separado,
+porque las clases son desiguales (ver `split_by_clip`).
 
-ESTADO: la construccion del dataset todavia no esta implementada. El script
-arranca y falla con un mensaje que dice que falta.
+El punto de partida son las ETIQUETAS, no los ficheros de video: los clips se
+graban en una maquina y se etiquetan en otra, asi que lo que siempre esta son
+los fotogramas extraidos y `data/annotations/orientation.csv`. Solo entran los
+clips etiquetados de frente o de espaldas; los de perfil y los que no tienen
+avion se quedan fuera.
+
+Los recortes salen del MISMO detector que corre en marcha, para que el
+clasificador se entrene sobre lo que de verdad le va a llegar.
 
 Uso::
 
     python scripts/build_dataset.py
     python scripts/build_dataset.py --ratios 0.7 0.15 0.15 --seed 42
+    python scripts/build_dataset.py --splits-only      # sin volver a recortar
 """
 
 from __future__ import annotations
 
 import argparse
 from dataclasses import replace
-from typing import List
+from typing import Dict, List
 
 from lanzarote_tracker.capture.frames import split_by_clip, write_splits
+from lanzarote_tracker.classification.annotations import (
+    ClipLabel,
+    frames_by_clip,
+    load_labels,
+    usable_labels,
+)
+from lanzarote_tracker.classification.dataset import crop_box, save_crop
+from lanzarote_tracker.common.io_utils import load_image
 from lanzarote_tracker.common.log import get_logger, setup_logging
-from lanzarote_tracker.config import get_config
+from lanzarote_tracker.config import AppConfig, get_config
+from lanzarote_tracker.detection.factory import create_detector
 
 _logger = get_logger(__name__)
+
+
+def usable_clips(config: AppConfig) -> Dict[str, ClipLabel]:
+    """Devuelve los clips etiquetados de frente o de espaldas que tienen fotogramas.
+
+    Args:
+        config: Configuracion de la aplicacion.
+
+    Returns:
+        Un diccionario clip -> etiqueta.
+    """
+    labels = load_labels(config.paths, config.classification)
+    available = frames_by_clip(config.paths)
+    return {
+        label.clip: label
+        for label in usable_labels(labels.values())
+        if label.clip in available
+    }
+
+
+def extract_crops(config: AppConfig, clips: Dict[str, ClipLabel]) -> Dict[str, int]:
+    """Recorta el avion en cada fotograma de cada clip y lo guarda.
+
+    Args:
+        config: Configuracion de la aplicacion.
+        clips: Clips a recortar, con su etiqueta.
+
+    Returns:
+        Cuantos recortes salieron de cada clip.
+
+    Raises:
+        RuntimeError: Si el detector no se puede construir.
+    """
+    detector = create_detector(config.detection)
+    frames = frames_by_clip(config.paths)
+    written: Dict[str, int] = {}
+    missed = 0
+
+    for position, clip in enumerate(sorted(clips), start=1):
+        count = 0
+        for frame_path in frames[clip]:
+            try:
+                frame = load_image(frame_path)
+            except (FileNotFoundError, ValueError) as error:
+                _logger.warning("No se pudo leer %s: %s", frame_path.name, error)
+                continue
+
+            best = detector.detect_best(frame)
+            if best is None:
+                missed += 1
+                continue
+            try:
+                crop = crop_box(frame, best.bbox, config.classification.crop_margin)
+            except ValueError as error:
+                _logger.warning("Caja inservible en %s: %s", frame_path.name, error)
+                continue
+            save_crop(crop, clip, frame_path.stem, config.paths)
+            count += 1
+
+        written[clip] = count
+        if count == 0:
+            _logger.warning("Ningun recorte en %s: el detector no vio nada.", clip)
+        if position % 20 == 0:
+            _logger.info("Recortados %d de %d clips.", position, len(clips))
+
+    if missed:
+        _logger.info(
+            "El detector no encontro avion en %d fotogramas; se quedan fuera.", missed
+        )
+    return written
 
 
 def main() -> int:
     """Punto de entrada del script.
 
     Returns:
-        0 si termina correctamente, 1 si falla o falta por implementar.
+        0 si termina correctamente, 1 si falta material o la division falla.
     """
     parser = argparse.ArgumentParser(
         description=(
-            "Divide los clips en train, val y test POR CLIPS COMPLETOS y escribe "
-            "la division en data/splits/."
+            "Recorta el avion de cada fotograma etiquetado y divide los clips "
+            "en train, val y test POR CLIPS COMPLETOS y por clases."
         ),
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
         epilog="La division nunca se hace por fotogramas sueltos.",
@@ -55,11 +142,23 @@ def main() -> int:
         default=config.classification.random_state,
         help="Semilla del reparto, para que sea reproducible.",
     )
+    parser.add_argument(
+        "--detector",
+        choices=list(config.detection.available_backends),
+        default=config.detection.backend,
+        help="Backend con el que se sacan los recortes.",
+    )
+    parser.add_argument(
+        "--splits-only",
+        action="store_true",
+        help="Rehace solo el reparto, sin volver a recortar.",
+    )
     args = parser.parse_args()
 
     setup_logging(config.debug)
     config = replace(
         config,
+        detection=replace(config.detection, backend=args.detector),
         classification=replace(
             config.classification,
             split_ratios=tuple(args.ratios),
@@ -67,24 +166,57 @@ def main() -> int:
         ),
     )
 
-    clip_names: List[str] = sorted(
-        path.stem for path in config.paths.clips.glob(f"*{config.capture.clip_extension}")
-    )
-    if not clip_names:
+    clips = usable_clips(config)
+    if not clips:
         _logger.error(
-            "No hay clips en %s. Graba alguno con `python scripts/record_clips.py`.",
-            config.paths.clips,
+            "No hay ningun clip etiquetado de frente o de espaldas. Etiquetalos "
+            "con `python scripts/label_orientation.py`."
         )
         return 1
 
+    counts: Dict[str, int] = {}
+    for label in clips.values():
+        counts[label.label] = counts.get(label.label, 0) + 1
+    _logger.info(
+        "%d clips utiles: %s",
+        len(clips),
+        ", ".join(f"{name} {counts[name]}" for name in sorted(counts)),
+    )
+
+    if not args.splits_only:
+        try:
+            written = extract_crops(config, clips)
+        except (RuntimeError, ValueError) as error:
+            _logger.error("%s", error)
+            return 1
+        total = sum(written.values())
+        empty = [clip for clip, count in written.items() if count == 0]
+        _logger.info("Escritos %d recortes en %s", total, config.paths.crops)
+        if empty:
+            _logger.warning(
+                "%d clips se quedaron sin ningun recorte y no serviran para "
+                "entrenar: %s",
+                len(empty),
+                ", ".join(sorted(empty)[:5]) + (" ..." if len(empty) > 5 else ""),
+            )
+        # Un clip sin recortes no puede estar en ninguna particion.
+        clips = {clip: label for clip, label in clips.items() if written.get(clip, 0)}
+
+    labels_by_clip = {clip: label.label for clip, label in clips.items()}
     try:
-        splits = split_by_clip(clip_names, config.classification)
-        written = write_splits(splits, config.paths)
-    except (NotImplementedError, ValueError) as error:
+        splits = split_by_clip(sorted(clips), config.classification, labels_by_clip)
+        paths_written = write_splits(splits, config.paths)
+    except ValueError as error:
         _logger.error("%s", error)
         return 1
 
-    for path in written:
+    for name in ("train", "val", "test"):
+        members: List[str] = list(splits[name])
+        front = sum(1 for clip in members if labels_by_clip[clip] == "front")
+        _logger.info(
+            "%-6s %3d clips  (front %d, back %d)", name, len(members), front, len(members) - front
+        )
+    for path in paths_written:
         _logger.info("Escrito %s", path)
     return 0
 

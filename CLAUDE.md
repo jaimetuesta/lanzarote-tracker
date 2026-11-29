@@ -116,9 +116,15 @@ tradicional**. En la práctica:
   avión como un agujero en la región de cielo, y en estos clips la mayoría están en
   tierra, donde no hay tal agujero. **`classic` se conserva y se mantiene funcionando**:
   es la línea base medida del informe;
-- **CLASIFICACIÓN: el backend por defecto sigue siendo `bow`.** Ahí no hay medida que
-  justifique cambiarlo, y sin `bow` entrenado no hay con qué comparar la CNN. No lo
-  cambies sin medirlo primero;
+- **CLASIFICACIÓN: el backend por defecto sigue siendo `bow`,** que ya está implementado
+  y medido (29/11/2026). Entrenado sobre 797 recortes de 71 clips, con vocabulario de
+  200 palabras y el SVM pesando las clases, da en **test** un 84,2 % de acierto por
+  recorte y un 78,8 % de exactitud equilibrada, frente al 78,0 % y 50,0 % de decir
+  siempre «de frente». **La comparación que vale es la equilibrada**, porque las clases
+  están muy desiguales. Por clip sale 87,5 %, pero el test solo tiene 16 clips y 4 de
+  ellos «de espaldas», así que ese número no concluye nada: para medir en serio hace
+  falta validación cruzada sobre los 102 clips o más clips «de espaldas». Antes de
+  cambiar a la CNN hay que medirla contra estos números;
 - los frameworks siguen fuera de `environment.yml`, en el extra
   `pip install -e ".[dl]"` (ver `pyproject.toml`). **Pero al ser `coco` el detector por
   defecto, el extra ya hace falta para ejecutar el sistema**: con el entorno base pelado

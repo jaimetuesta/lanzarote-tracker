@@ -1,105 +1,303 @@
-"""Entrena el clasificador de orientacion frente/espaldas.
+"""Entrena el clasificador de orientacion y lo mide.
 
-El backend por defecto es `bow` (bolsa de palabras SIFT + K-means + SVM,
-Practica 5 apartado A), que es la linea base. El backend `cnn` esta
-DESACTIVADO a la espera de la aprobacion del profesor.
+Entrena sobre la particion de train, ajusta mirando val y da el resultado
+final sobre test, que no se toca hasta el final.
 
-El modelo entrenado se guarda en `models/`, que NO se versiona.
+COMO SE MIDE, Y POR QUE ASI. Las clases son desiguales (75 clips de frente y
+27 de espaldas), asi que la precision a secas enganaria: decir siempre "de
+frente" ya acierta el 73,5 %. Por eso se dan tres numeros y no uno:
 
-ESTADO: el entrenamiento todavia no esta implementado. El script arranca y
-falla con un mensaje que dice que falta.
+- el acierto por RECORTE, que es lo que el clasificador decide de verdad;
+- el acierto por CLIP, agregando por mayoria los recortes de cada clip, que es
+  como decide el sistema entero (`PhaseDecider` pide varios fotogramas
+  coherentes antes de pronunciarse);
+- y la exactitud EQUILIBRADA, que es la media de los aciertos de cada clase y
+  por tanto no se deja engañar por la clase mayoritaria.
+
+Los tres se comparan siempre con la referencia de decir siempre la clase
+mayoritaria, que es el minimo que hay que batir para que el clasificador
+aporte algo.
 
 Uso::
 
     python scripts/train_classifier.py
     python scripts/train_classifier.py --backend bow --vocabulary 300
+    python scripts/train_classifier.py --no-class-weight   # para el informe
 """
 
 from __future__ import annotations
 
 import argparse
 from dataclasses import replace
-from pathlib import Path
+from typing import Dict, List, Optional, Sequence, Tuple
 
+from lanzarote_tracker.capture.frames import read_splits
+from lanzarote_tracker.classification.annotations import ClipLabel, load_labels
+from lanzarote_tracker.classification.base import OrientationClassifier
+from lanzarote_tracker.classification.dataset import load_split, majority_label
 from lanzarote_tracker.classification.factory import create_classifier
 from lanzarote_tracker.common.log import get_logger, setup_logging
-from lanzarote_tracker.config import get_config
+from lanzarote_tracker.config import AppConfig, get_config
 
 _logger = get_logger(__name__)
+
+
+def majority_baseline(labels: Sequence[str]) -> Tuple[str, float]:
+    """Calcula la referencia de decir siempre la clase mayoritaria.
+
+    Args:
+        labels: Etiquetas verdaderas.
+
+    Returns:
+        La clase mayoritaria y el acierto que da repetirla siempre.
+    """
+    counts: Dict[str, int] = {}
+    for label in labels:
+        counts[label] = counts.get(label, 0) + 1
+    best = max(counts, key=lambda name: counts[name])
+    return best, counts[best] / float(len(labels))
+
+
+def balanced_accuracy(truth: Sequence[str], predicted: Sequence[str]) -> float:
+    """Media de los aciertos de cada clase.
+
+    Se calcula a mano, en vez de con sklearn, para que quede claro en el
+    informe que es exactamente: por cada clase, cuantos de los suyos acerto, y
+    luego la media de esos aciertos sin ponderar por cuantos habia.
+
+    Args:
+        truth: Etiquetas verdaderas.
+        predicted: Predicciones.
+
+    Returns:
+        La exactitud equilibrada, de 0 a 1.
+    """
+    recalls: List[float] = []
+    for name in sorted(set(truth)):
+        total = sum(1 for item in truth if item == name)
+        hits = sum(1 for real, guess in zip(truth, predicted) if real == name and guess == name)
+        if total:
+            recalls.append(hits / float(total))
+    return sum(recalls) / len(recalls) if recalls else 0.0
+
+
+def confusion(truth: Sequence[str], predicted: Sequence[str]) -> Dict[Tuple[str, str], int]:
+    """Cuenta los aciertos y los fallos de cada combinacion.
+
+    Args:
+        truth: Etiquetas verdaderas.
+        predicted: Predicciones.
+
+    Returns:
+        Un diccionario (verdadera, predicha) -> veces.
+    """
+    matrix: Dict[Tuple[str, str], int] = {}
+    for real, guess in zip(truth, predicted):
+        matrix[(real, guess)] = matrix.get((real, guess), 0) + 1
+    return matrix
+
+
+def by_clip(
+    clips: Sequence[str],
+    truth: Sequence[str],
+    predicted: Sequence[str],
+) -> Tuple[List[str], List[str]]:
+    """Agrega las predicciones de cada clip por mayoria.
+
+    Args:
+        clips: Clip del que sale cada recorte.
+        truth: Etiqueta verdadera de cada recorte.
+        predicted: Prediccion de cada recorte.
+
+    Returns:
+        La etiqueta verdadera y la predicha de cada clip, en el mismo orden.
+    """
+    grouped: Dict[str, List[str]] = {}
+    real: Dict[str, str] = {}
+    for clip, label, guess in zip(clips, truth, predicted):
+        grouped.setdefault(clip, []).append(guess)
+        real[clip] = label
+
+    names = sorted(grouped)
+    return (
+        [real[clip] for clip in names],
+        [majority_label(grouped[clip]) or "" for clip in names],
+    )
+
+
+def report(title: str, truth: Sequence[str], predicted: Sequence[str]) -> None:
+    """Escribe por el log el resultado de una particion.
+
+    Args:
+        title: Nombre de lo que se mide.
+        truth: Etiquetas verdaderas.
+        predicted: Predicciones.
+    """
+    if not truth:
+        _logger.warning("%s: no hay nada que medir.", title)
+        return
+
+    hits = sum(1 for real, guess in zip(truth, predicted) if real == guess)
+    accuracy = hits / float(len(truth))
+    best, baseline = majority_baseline(truth)
+
+    # La referencia de decir siempre la misma clase acierta mucho cuando las
+    # clases son desiguales, pero su exactitud EQUILIBRADA es siempre del 50 %:
+    # acierta el 100 % de una clase y el 0 % de la otra. Esa es la comparacion
+    # que vale, y por eso se escriben las dos en la misma linea.
+    _logger.info("%s (%d):", title, len(truth))
+    _logger.info("   acierto              %5.1f %%   (referencia %s: %.1f %%)", 100 * accuracy, best, 100 * baseline)
+    _logger.info("   exactitud equilibr.  %5.1f %%   (referencia %s: 50.0 %%)", 100 * balanced_accuracy(truth, predicted), best)
+    for name in sorted(set(truth)):
+        total = sum(1 for item in truth if item == name)
+        correct = sum(
+            1 for real, guess in zip(truth, predicted) if real == name and guess == name
+        )
+        _logger.info("   %-6s acierta %3d de %3d  (%5.1f %%)", name, correct, total, 100 * correct / total)
+
+
+def evaluate(
+    classifier: OrientationClassifier,
+    clips: Sequence[str],
+    labels: Dict[str, ClipLabel],
+    config: AppConfig,
+    title: str,
+) -> None:
+    """Mide el clasificador sobre una particion, por recorte y por clip.
+
+    Args:
+        classifier: Clasificador ya entrenado.
+        clips: Clips de la particion.
+        labels: Etiqueta de cada clip.
+        config: Configuracion de la aplicacion.
+        title: Nombre de la particion.
+    """
+    images, truth, sources = load_split(clips, labels, config.paths)
+    if not images:
+        _logger.warning("La particion %s no tiene recortes.", title)
+        return
+
+    predicted = [classifier.predict(image).label for image in images]
+    report(f"{title} por recorte", truth, predicted)
+
+    clip_truth, clip_predicted = by_clip(sources, truth, predicted)
+    report(f"{title} por clip", clip_truth, clip_predicted)
+
+    matrix = confusion(clip_truth, clip_predicted)
+    names = sorted(set(clip_truth) | set(clip_predicted))
+    _logger.info("   matriz de confusion por clip (fila = verdadera):")
+    _logger.info("      %-8s %s", "", "  ".join(f"{name:>6}" for name in names))
+    for real in names:
+        row = "  ".join(f"{matrix.get((real, guess), 0):>6}" for guess in names)
+        _logger.info("      %-8s %s", real, row)
 
 
 def main() -> int:
     """Punto de entrada del script.
 
     Returns:
-        0 si el entrenamiento termina, 1 si falla o falta por implementar.
+        0 si termina correctamente, 1 si falta el dataset o el entrenamiento falla.
     """
+    config = get_config()
     parser = argparse.ArgumentParser(
         description=(
-            "Entrena el clasificador de orientacion del avion sobre la particion "
-            "de entrenamiento y guarda el modelo en models/."
+            "Entrena el clasificador de orientacion sobre los recortes de "
+            "train y lo mide en val y test."
         ),
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
         epilog=(
-            "El backend 'cnn' esta desactivado: su uso de deep learning esta "
-            "pendiente de aprobacion del profesor."
+            "Las clases son desiguales, asi que el acierto a secas no basta: "
+            "se dan tambien la exactitud equilibrada y la referencia de decir "
+            "siempre la clase mayoritaria."
         ),
     )
-    config = get_config()
     parser.add_argument(
         "--backend",
         choices=list(config.classification.available_backends),
         default=config.classification.backend,
-        help="Backend de clasificacion.",
+        help="Backend a entrenar.",
     )
     parser.add_argument(
         "--vocabulary",
         type=int,
         default=config.classification.vocabulary_size,
-        help="Numero de palabras visuales del vocabulario (solo backend bow).",
+        help="Palabras visuales del vocabulario.",
     )
     parser.add_argument(
-        "--models",
-        type=Path,
-        default=config.paths.models,
-        help="Directorio donde se guarda el modelo entrenado.",
+        "--svm-c",
+        type=float,
+        default=config.classification.svm_c,
+        help="Parametro C del SVM.",
+    )
+    parser.add_argument(
+        "--no-class-weight",
+        action="store_true",
+        help="No pesar las clases, para medir en el informe cuanto cambia.",
+    )
+    parser.add_argument(
+        "--no-save",
+        action="store_true",
+        help="No guardar el modelo entrenado en models/.",
     )
     args = parser.parse_args()
 
     setup_logging(config.debug)
+    weight: Optional[str] = None if args.no_class_weight else config.classification.svm_class_weight
     config = replace(
         config,
         classification=replace(
             config.classification,
             backend=args.backend,
             vocabulary_size=args.vocabulary,
+            svm_c=args.svm_c,
+            svm_class_weight=weight,
         ),
     )
 
-    try:
-        # La fabrica valida el backend y rechaza los que estan desactivados a
-        # la espera de la aprobacion del profesor, con su propio mensaje.
-        classifier = create_classifier(config.classification)
-    except ValueError as error:
-        _logger.error("%s", error)
-        return 1
-    except NotImplementedError as error:
-        if config.classification.backend == "bow":
-            _logger.error(
-                "El entrenamiento todavia no esta implementado. Faltan: "
-                "capture/frames.py (dataset y splits) y classification/bow.py "
-                "(SIFT + K-means + SVM)."
-            )
-        else:
-            _logger.error("%s", error)
+    splits = read_splits(config.paths)
+    if not splits.get("train"):
+        _logger.error(
+            "No hay division del dataset en %s. Creala con "
+            "`python scripts/build_dataset.py`.",
+            config.paths.splits,
+        )
         return 1
 
-    _logger.error(
-        "El entrenamiento todavia no esta implementado: falta cargar el dataset "
-        "de capture/frames.py y llamar a %s.fit.",
-        type(classifier).__name__,
+    labels = load_labels(config.paths, config.classification)
+    images, names, _ = load_split(splits["train"], labels, config.paths)
+    if not images:
+        _logger.error(
+            "No hay recortes de entrenamiento en %s. Creala con "
+            "`python scripts/build_dataset.py`.",
+            config.paths.crops,
+        )
+        return 1
+
+    classifier = create_classifier(config.classification)
+    _logger.info(
+        "Entrenando %s con %d recortes de %d clips (vocabulario %d, C %g, pesos %s).",
+        classifier.name,
+        len(images),
+        len(splits["train"]),
+        config.classification.vocabulary_size,
+        config.classification.svm_c,
+        weight or "sin pesar",
     )
-    return 1
+    try:
+        classifier.fit(images, names)
+    except (NotImplementedError, ValueError) as error:
+        _logger.error("%s", error)
+        return 1
+
+    for part in ("val", "test"):
+        if splits.get(part):
+            evaluate(classifier, splits[part], labels, config, part)
+
+    if not args.no_save:
+        written = classifier.save(config.paths.models)
+        for path in written:
+            _logger.info("Guardado %s", path)
+    return 0
 
 
 if __name__ == "__main__":

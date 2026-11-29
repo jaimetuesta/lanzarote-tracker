@@ -52,6 +52,10 @@ class PathsConfig:
     frames: Path = PROJECT_ROOT / "data" / "frames"
     annotations: Path = PROJECT_ROOT / "data" / "annotations"
     splits: Path = PROJECT_ROOT / "data" / "splits"
+    #: Recortes del avion que come el clasificador, uno por fotograma. Salen
+    #: del detector, no de un recorte a mano: asi lo que se entrena es lo mismo
+    #: que luego le llega en marcha.
+    crops: Path = PROJECT_ROOT / "data" / "crops"
     models: Path = PROJECT_ROOT / "models"
     results: Path = PROJECT_ROOT / "results"
     calibration_images: Path = PROJECT_ROOT / "calibration" / "images"
@@ -459,9 +463,29 @@ class ClassificationConfig:
     vocabulary_size: int = 200
     #: Tamano al que se reescala el recorte del avion antes de extraer SIFT.
     patch_size: Tuple[int, int] = (128, 128)
+    #: Margen que se anade alrededor de la caja al recortar, en fraccion del
+    #: lado. Esta en 0 a proposito: en marcha el clasificador recibe la caja
+    #: del seguidor tal cual, asi que entrenar con margen seria entrenarlo
+    #: sobre recortes distintos de los que va a ver. Si se cambia, hay que
+    #: cambiarlo para el entrenamiento Y para la ejecucion a la vez.
+    crop_margin: float = 0.0
+    #: Descriptores como mucho que entran en el K-means del vocabulario. Un
+    #: SIFT por recorte da del orden de cien descriptores y hay ochocientos y
+    #: pico recortes de entrenamiento, asi que agruparlos todos tarda mucho sin
+    #: mejorar el vocabulario. La muestra se toma con `random_state`.
+    vocabulary_max_descriptors: int = 100_000
+    #: Veces que K-means se reinicia con centroides distintos y se queda con el
+    #: mejor reparto.
+    kmeans_restarts: int = 10
     svm_kernel: str = "rbf"
     svm_c: float = 1.0
     svm_gamma: str = "scale"
+    #: PESO DE LAS CLASES. El etiquetado real son 75 clips de frente y 27 de
+    #: espaldas, asi que decir siempre "de frente" ya acierta el 73,5 % y, sin
+    #: pesar las clases, el SVM aprende exactamente eso. Con "balanced" cada
+    #: clase pesa al reves de lo que abunda. None lo desactiva, para poder
+    #: medir en el informe cuanto cambia.
+    svm_class_weight: Optional[str] = "balanced"
     random_state: int = 42
     vocabulary_filename: str = "bow_vocabulary.npz"
     classifier_filename: str = "bow_svm.joblib"
