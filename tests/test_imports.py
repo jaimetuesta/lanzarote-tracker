@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import importlib
 import pkgutil
+from pathlib import Path
 from typing import List
 
+import numpy as np
 import pytest
 
 import lanzarote_tracker
@@ -137,12 +139,49 @@ def test_both_detection_backends_can_be_built() -> None:
         assert detector.name == backend
 
 
-def test_extensions_are_not_implemented() -> None:
-    """Las ampliaciones fallan indicando que no son alcance base."""
-    from lanzarote_tracker.extensions.kalman import KalmanBoxFilter
-    from lanzarote_tracker.extensions.live import LivePipeline
+def test_the_pending_extensions_are_not_implemented() -> None:
+    """Las ampliaciones que siguen siendo stubs fallan indicando que lo son.
 
-    with pytest.raises(NotImplementedError, match="AMPLIACION"):
-        KalmanBoxFilter()
-    with pytest.raises(NotImplementedError, match="AMPLIACION"):
-        LivePipeline()
+    La de funcionamiento en directo SI esta implementada desde el 29/11/2026 y
+    por eso no sale aqui: se prueba en `tests/test_live.py`.
+    """
+    from lanzarote_tracker.extensions.camera_motion import estimate_homography
+    from lanzarote_tracker.extensions.kalman import KalmanBoxFilter
+    from lanzarote_tracker.extensions.texture_security import describe_texture
+
+    patch = np.zeros((8, 8, 3), dtype=np.uint8)
+    pending = (
+        KalmanBoxFilter,
+        lambda: estimate_homography(patch, patch),
+        lambda: describe_texture(patch),
+    )
+    for stub in pending:
+        with pytest.raises(NotImplementedError, match="AMPLIACION"):
+            stub()
+
+
+def test_the_live_extension_does_not_touch_the_base_code() -> None:
+    """Ningun modulo del alcance base importa la ampliacion en directo.
+
+    Es la regla de CLAUDE.md: las ampliaciones usan el sistema base, nunca al
+    reves. Se comprueba leyendo el codigo, que es la unica forma de que no se
+    cuele sin querer.
+    """
+    import ast
+
+    root = Path(lanzarote_tracker.__file__).parent
+    offenders: List[str] = []
+    for path in root.rglob("*.py"):
+        if "extensions" in path.parts:
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            modules = []
+            if isinstance(node, ast.ImportFrom) and node.module:
+                modules.append(node.module)
+            elif isinstance(node, ast.Import):
+                modules.extend(alias.name for alias in node.names)
+            if any("extensions" in module.split(".") for module in modules):
+                offenders.append(path.relative_to(root).as_posix())
+
+    assert offenders == []

@@ -761,6 +761,136 @@ class DebugConfig:
 
 
 # ---------------------------------------------------------------------------
+# Ampliacion: funcionamiento en directo
+# ---------------------------------------------------------------------------
+@dataclass(frozen=True)
+class LiveConfig:
+    """Parametros del funcionamiento en directo (AMPLIACION, no alcance base).
+
+    El codigo de la ampliacion vive aparte, en
+    :mod:`lanzarote_tracker.extensions.live`, y no se mezcla con el sistema
+    base. Sus PARAMETROS si estan aqui, con todos los demas, porque la regla de
+    no repartir valores magicos por el codigo vale igual para las ampliaciones.
+    Nada del alcance base lee esta dataclass.
+    """
+
+    # --- Lectura del stream --------------------------------------------------
+    #: Segundos sin recibir un fotograma nuevo tras los que se da el stream por
+    #: cortado y se reconecta. El directo entrega unos 30 fotogramas por
+    #: segundo, asi que varios segundos de silencio ya son una caida.
+    stale_after_seconds: float = 8.0
+    #: Reconexiones seguidas que se intentan antes de rendirse.
+    reconnect_attempts: int = 5
+    #: Espera inicial entre reconexiones, que se va doblando.
+    reconnect_backoff_seconds: float = 2.0
+    #: Tope de esa espera, para no acabar esperando minutos.
+    max_backoff_seconds: float = 30.0
+    #: Espera del bucle principal cuando todavia no hay un fotograma nuevo.
+    #: Es corta a proposito: no es un ritmo de proceso, es no quemar la CPU
+    #: entre fotograma y fotograma.
+    idle_sleep_seconds: float = 0.005
+
+    # --- Episodios -----------------------------------------------------------
+    #: Fotogramas SEGUIDOS sin avion que cierran un episodio.
+    #:
+    #: QUE ES UN EPISODIO Y POR QUE HACE FALTA. Sobre un clip, los votos de
+    #: `PhaseDecider` se acumulan de principio a fin y el clip entero es un
+    #: avion. En directo no hay final: si los votos se acumularan siempre, los
+    #: de un easyJet que acaba de salir se sumarian a los del Ryanair que
+    #: aterriza despues y la fase seria una mezcla sin sentido. Un episodio es
+    #: el equivalente en vivo de un clip: empieza cuando aparece un avion y
+    #: acaba cuando deja de verse durante este rato. Al cerrarse se reinician
+    #: los votos y la ficha.
+    #:
+    #: A unos 30 fotogramas por segundo, 45 son segundo y medio: suficiente
+    #: para no cortar el episodio porque el seguimiento parpadee, y poco para
+    #: no juntar dos aviones distintos.
+    episode_gap_frames: int = 45
+    #: Fotogramas con avion que debe tener un episodio para que se le haga caso.
+    #: Uno de dos fotogramas es casi siempre una deteccion suelta y falsa.
+    min_episode_frames: int = 15
+
+    # --- Aviones parados -----------------------------------------------------
+    #: COMO SE DISTINGUE UN AVION QUE OPERA DE UNO APARCADO, Y POR QUE ASI.
+    #:
+    #: El primer intento fue mirar si la caja se movia en la imagen. Funciono
+    #: con el avion aparcado en el muelle y fallo con el que rodaba: medido el
+    #: 29/11/2026 sobre el directo, un Jet2 rodando a 50 km/h salio marcado
+    #: como "parado". El motivo es que **la camara de Flightradar24 SIGUE al
+    #: avion**: cuando lo sigue, el avion se queda quieto en el centro de la
+    #: imagen y lo que se mueve es el fondo. Con una camara asi, mirar el
+    #: movimiento de la caja da la respuesta al reves.
+    #:
+    #: Lo que de verdad distingue las dos cosas es el movimiento RELATIVO entre
+    #: el avion y el fondo, y se mide con flujo optico de Lucas-Kanade
+    #: (Practica 5): puntos de Shi-Tomasi dentro de la caja y fuera de ella, se
+    #: siguen de un fotograma al siguiente y se compara el desplazamiento
+    #: mediano de cada grupo. Los cuatro casos salen bien:
+    #:
+    #:   - camara quieta y avion quieto: los dos se mueven 0, no opera;
+    #:   - camara quieta y avion rodando: solo se mueve el de dentro, opera;
+    #:   - camara girando sobre un avion aparcado: dentro y fuera se mueven
+    #:     IGUAL, no opera;
+    #:   - camara siguiendo a un avion: el de dentro quieto y el fondo
+    #:     pasando, opera.
+    #:
+    #: Esto es una version local y barata de la ampliacion 2 (compensacion del
+    #: movimiento de camara), limitada a responder una sola pregunta. La
+    #: ampliacion 2 entera, con homografia para todo el pipeline, sigue sin
+    #: hacerse.
+    #: Fotogramas sobre los que se acumula la medida.
+    motion_window_frames: int = 20
+    #: Medidas minimas antes de poder afirmar que un avion opera. Para decir lo
+    #: contrario se exige la ventana entera: un avion puede pararse un momento
+    #: en la pista sin estar aparcado.
+    motion_min_frames: int = 5
+    #: Ancho al que se reescala el fotograma para el flujo optico. A 1920 el
+    #: calculo no aporta precision y cuesta el triple.
+    motion_scale_width: int = 640
+    #: Puntos de Shi-Tomasi minimos dentro y fuera de la caja para fiarse de la
+    #: medida. Con menos, la mediana la decide el ruido.
+    motion_min_points: int = 8
+    #: Desplazamiento relativo minimo entre el avion y el fondo, en pixeles por
+    #: fotograma procesado y a `motion_scale_width`. El ruido de Lucas-Kanade
+    #: anda por tres decimas de pixel, asi que 1,2 queda bien por encima.
+    min_relative_shift_px: float = 1.2
+
+    # --- Fichas de vuelo en vivo ---------------------------------------------
+    #: Segundos que una ficha emitida por el seguimiento ADS-B sigue valiendo.
+    #: Pasados estos se descarta: un avion que opero hace diez minutos ya no es
+    #: el que se esta viendo.
+    card_ttl_seconds: float = 420.0
+    #: Segundos entre consultas ADS-B del hilo de identificacion. Si es None se
+    #: usa `IdentificationConfig.poll_seconds`.
+    adsb_poll_seconds: Optional[float] = None
+
+    # --- Pantalla ------------------------------------------------------------
+    window_name: str = "LanzaroteTracker en directo"
+    window_size: Tuple[int, int] = (1280, 720)
+    #: FPS con los que se escribe el video anotado del directo.
+    #:
+    #: EL VIDEO SE ESCRIBE CONTRA EL RELOJ, NO CONTRA LOS FOTOGRAMAS. El ritmo
+    #: de proceso no es constante ni se puede saber de antemano: entre
+    #: detecciones solo corre el flujo optico, y ademas el filtro de aviones
+    #: parados cuesta mas cuando hay avion. Medido el 29/11/2026, una pasada
+    #: empezo a 5,9 FPS y acabo a 3,3. Los dos intentos de adivinar el ritmo
+    #: fallaron: midiendo los primeros fotogramas el video salio a 50,6 FPS y
+    #: midiendo desde el arranque del bucle, a 1,0. Asi que no se adivina:
+    #: cada fotograma anotado se repite o se descarta hasta cuadrar con el
+    #: tiempo real transcurrido, y entonces el video dura lo que duro la
+    #: sesion, pase lo que pase con el ritmo.
+    output_fps: float = 8.0
+    #: Hueco mas grande, en segundos, que se rellena repitiendo el fotograma.
+    #: Un paron mayor se salta, y el video da un salto en vez de llenarse de
+    #: copias. Va en SEGUNDOS y no en numero de copias a proposito: el tope en
+    #: copias se quedaba corto en cuanto el detector tardaba mas de un segundo,
+    #: y el video salia a la mitad de duracion sin que nada avisara.
+    max_catch_up_seconds: float = 4.0
+    #: Segundos entre lineas de estado en el log.
+    status_every_seconds: float = 30.0
+
+
+# ---------------------------------------------------------------------------
 # Configuracion global
 # ---------------------------------------------------------------------------
 @dataclass(frozen=True)
@@ -778,6 +908,8 @@ class AppConfig:
     identification: IdentificationConfig = field(default_factory=IdentificationConfig)
     visualization: VisualizationConfig = field(default_factory=VisualizationConfig)
     debug: DebugConfig = field(default_factory=DebugConfig)
+    #: AMPLIACION, no alcance base: ver `LiveConfig`.
+    live: LiveConfig = field(default_factory=LiveConfig)
 
 
 def get_config() -> AppConfig:
@@ -824,6 +956,7 @@ __all__ = [
     "IdentificationConfig",
     "VisualizationConfig",
     "DebugConfig",
+    "LiveConfig",
     "AppConfig",
     "get_config",
     "with_debug",
