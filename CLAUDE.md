@@ -132,13 +132,17 @@ tradicional**. En la práctica:
   es del 76 % cuando el clip se clasifica bien y del 72 % cuando se clasifica mal, con
   rangos solapados (45–100 % y 50–100 %). Subir el listón descartaría tantos aciertos
   como fallos. No lo reintentes sin medirlo de nuevo con más datos;
-- **Pendiente y conocido:** `PhaseDecider` da el veredicto en cuanto encuentra
-  `decision_frames` fotogramas seguidos de acuerdo, y en un clip de 3.359 fotogramas esa
-  racha aparece por azar aunque el clasificador acierte poco (se vio disparar en el
-  fotograma 9 y, tras reentrenar, en el 53). Además `run_tracker.py` fija la fase la
-  primera vez y ya no la revisa. Las métricas de arriba se calculan por MAYORÍA sobre
-  todos los recortes del clip, que no es la misma regla, así que **el número medido no
-  describe del todo lo que hace el sistema en marcha**. Hay que decidir una sola regla;
+- **La decisión de fase es POR MAYORÍA, y es la misma regla midiendo que en marcha**
+  (unificada el 29/11/2026). La primera versión exigía `decision_frames` fotogramas
+  *seguidos* de acuerdo y resultó ser un detector de rachas afortunadas: en un clip de
+  3.359 fotogramas, diez seguidos coincidiendo salen por azar (disparó en el fotograma 9
+  y, tras reentrenar, en el 53). Ahora cada fotograma con avión vota —los de perfil
+  votan por **no** pronunciarse, los que no tienen avión no votan— y gana el más votado,
+  siempre que le saque a la segunda la ventaja de `decision_margin` (10 %). Esa ventaja
+  está **para la estabilidad, no para el acierto**: sin ella la decisión parpadeaba en
+  los clips reñidos (186 votos a 185). `majority_label` recibe el mismo margen, así que
+  el número del informe describe lo que hace el sistema. Cuesta un 3,8 % de clips sin
+  veredicto y no mueve el acierto;
 - los frameworks siguen fuera de `environment.yml`, en el extra
   `pip install -e ".[dl]"` (ver `pyproject.toml`). **Pero al ser `coco` el detector por
   defecto, el extra ya hace falta para ejecutar el sistema**: con el entorno base pelado

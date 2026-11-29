@@ -279,16 +279,21 @@ def run(config: AppConfig, clip_path: Path, save_video: bool, show: bool) -> int
             decision = classify(classifier, decider, frame, state.bbox, config)
             if decision.phase is not FlightPhase.UNKNOWN:
                 label = f"{label} - {PHASE_TEXT[decision.phase]}".strip(" -")
-                if decision.phase is not settled:
-                    # La vision ya se ha pronunciado: se vuelve a buscar la
-                    # ficha descartando los vuelos de la otra fase.
-                    settled = decision.phase
+            if decision.phase is not settled:
+                # La decision es por mayoria, asi que puede cambiar al llegar
+                # mas votos. Se sigue, en vez de quedarse con la primera: la
+                # mayoria del clip entero es mas fiable que la del principio,
+                # y es ademas la regla con la que se mide en el informe.
+                settled = decision.phase
+                if decision.phase is not FlightPhase.UNKNOWN:
                     info = find_flight(metadata, config, decision.phase) or info
-                    _logger.info(
-                        "Por vision es una %s (fotograma %d).",
-                        PHASE_TEXT[decision.phase],
-                        state.frame_index,
-                    )
+                _logger.info(
+                    "Por vision es una %s (fotograma %d, %.0f %% de %d votos).",
+                    PHASE_TEXT[decision.phase] or "orientacion sin fase clara",
+                    state.frame_index,
+                    100 * decision.confidence,
+                    decision.frames,
+                )
 
             annotated = draw_hud(
                 frame,

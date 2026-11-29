@@ -430,9 +430,10 @@ def test_a_clip_without_crops_is_simply_absent(tmp_path: Path) -> None:
         (["back", "back", "front"], "back"),
         (["front"], "front"),
         ([], None),
-        # Empate: gana la primera por orden alfabetico, para que no dependa
-        # del orden en que llegaron las predicciones.
-        (["front", "back"], "back"),
+        # Un empate NO es una mayoria: el clip se queda sin prediccion, igual
+        # que PhaseDecider no se pronuncia en marcha.
+        (["front", "back"], None),
+        (["front", "back", "unclear"], None),
     ],
 )
 def test_the_clip_decides_by_majority(votes: List[str], expected: str) -> None:
@@ -505,7 +506,7 @@ def test_there_is_no_verdict_until_enough_coherent_frames(
 def test_one_bad_frame_does_not_change_the_verdict(
     classification: ClassificationConfig,
 ) -> None:
-    """Un fotograma mal clasificado no vuelca la decision, solo la retrasa.
+    """Un fotograma mal clasificado no vuelca la decision ni la retira.
 
     Es justo para lo que esta el decisor: la ficha en pantalla no puede ir
     cambiando de "llegada" a "salida" por un fotograma suelto.
@@ -519,21 +520,44 @@ def test_one_bad_frame_does_not_change_the_verdict(
     for _ in range(3):
         decider.update(Orientation("front"))
     intruder = decider.update(Orientation("back"))
-    recovered = [decider.update(Orientation("front")) for _ in range(3)]
 
-    assert intruder.phase == FlightPhase.UNKNOWN
-    assert recovered[-1].phase == FlightPhase.ARRIVAL
-    # El intruso NUNCA llego a imponer su propia fase.
-    assert FlightPhase.DEPARTURE not in [item.phase for item in recovered]
+    assert intruder.phase == FlightPhase.ARRIVAL
+    assert intruder.confidence == pytest.approx(0.75)
 
 
-def test_a_frame_without_a_plane_breaks_the_streak(
+def test_a_tie_is_not_a_majority_and_nothing_is_decided(
     classification: ClassificationConfig,
 ) -> None:
-    """Un fotograma sin avion corta la racha en vez de ignorarse.
+    """La decision cambia cuando de verdad cambia la mayoria, no antes.
 
-    Si se ignorara, una decision podria coserse con trozos de dos pasadas
-    distintas del avion, que es justo lo que no se quiere.
+    Es lo que distingue la mayoria de la racha: hacen falta mas votos que la
+    otra fase, no un tramo seguido con suerte.
+
+    Args:
+        classification: Configuracion de clasificacion.
+    """
+    config = replace(classification, decision_frames=2, runway_in_use="03")
+    decider = PhaseDecider(config)
+
+    for _ in range(3):
+        decider.update(Orientation("front"))
+    # Tres votos de espaldas igualan, pero no superan: sigue mandando el lider.
+    for _ in range(3):
+        decider.update(Orientation("back"))
+    tied = decider.update(None)
+    flipped = decider.update(Orientation("back"))
+
+    assert tied.phase == FlightPhase.UNKNOWN
+    assert flipped.phase == FlightPhase.DEPARTURE
+
+
+def test_a_frame_without_a_plane_does_not_vote(
+    classification: ClassificationConfig,
+) -> None:
+    """Un fotograma sin avion no cuenta, porque no es evidencia de nada.
+
+    No es lo mismo que un avion de perfil: ese SI vota, y vota por no
+    pronunciarse.
 
     Args:
         classification: Configuracion de clasificacion.
@@ -546,7 +570,10 @@ def test_a_frame_without_a_plane_breaks_the_streak(
     gap = decider.update(None)
 
     assert gap.phase == FlightPhase.UNKNOWN
-    assert decider.update(Orientation("front")).phase == FlightPhase.UNKNOWN
+    assert gap.frames == 2
+    assert decider.frames == 3
+    # El hueco no ha contado: basta un voto mas para llegar a los tres.
+    assert decider.update(Orientation("front")).phase == FlightPhase.ARRIVAL
 
 
 def test_resetting_forgets_everything(classification: ClassificationConfig) -> None:

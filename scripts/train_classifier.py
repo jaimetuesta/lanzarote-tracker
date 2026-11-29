@@ -101,16 +101,23 @@ def by_clip(
     clips: Sequence[str],
     truth: Sequence[str],
     predicted: Sequence[str],
+    margin: float = 0.0,
 ) -> Tuple[List[str], List[str]]:
     """Agrega las predicciones de cada clip por mayoria.
+
+    Es LA MISMA REGLA que usa `PhaseDecider` en marcha, margen incluido: medir
+    con una regla y ejecutar con otra haria que el numero del informe no
+    describiera el sistema.
 
     Args:
         clips: Clip del que sale cada recorte.
         truth: Etiqueta verdadera de cada recorte.
         predicted: Prediccion de cada recorte.
+        margin: Ventaja minima del lider sobre el segundo.
 
     Returns:
         La etiqueta verdadera y la predicha de cada clip, en el mismo orden.
+        La predicha es la cadena vacia cuando el clip se queda sin mayoria.
     """
     grouped: Dict[str, List[str]] = {}
     real: Dict[str, str] = {}
@@ -121,8 +128,20 @@ def by_clip(
     names = sorted(grouped)
     return (
         [real[clip] for clip in names],
-        [majority_label(grouped[clip]) or "" for clip in names],
+        [majority_label(grouped[clip], margin) or "" for clip in names],
     )
+
+
+def shown(label: str) -> str:
+    """Pone nombre a la etiqueta vacia, que es "no se pronuncia".
+
+    Args:
+        label: Etiqueta, posiblemente vacia.
+
+    Returns:
+        La etiqueta, o "sin may." si estaba vacia.
+    """
+    return label or "sin may."
 
 
 def report(title: str, truth: Sequence[str], predicted: Sequence[str]) -> None:
@@ -140,6 +159,9 @@ def report(title: str, truth: Sequence[str], predicted: Sequence[str]) -> None:
     hits = sum(1 for real, guess in zip(truth, predicted) if real == guess)
     accuracy = hits / float(len(truth))
     best, baseline = majority_baseline(truth)
+    # Abstenerse NO es acertar, pero tampoco es el mismo error que decir lo
+    # contrario: en el informe hay que separarlo.
+    abstained = sum(1 for guess in predicted if not guess)
 
     # La referencia de decir siempre la misma clase acierta mucho cuando las
     # clases son desiguales, pero su exactitud EQUILIBRADA es siempre del 50 %:
@@ -148,6 +170,13 @@ def report(title: str, truth: Sequence[str], predicted: Sequence[str]) -> None:
     _logger.info("%s (%d):", title, len(truth))
     _logger.info("   acierto              %5.1f %%   (referencia %s: %.1f %%)", 100 * accuracy, best, 100 * baseline)
     _logger.info("   exactitud equilibr.  %5.1f %%   (referencia %s: 50.0 %%)", 100 * balanced_accuracy(truth, predicted), best)
+    if abstained:
+        _logger.info(
+            "   sin mayoria          %5.1f %%   (%d de %d, no se pronuncia)",
+            100 * abstained / len(truth),
+            abstained,
+            len(truth),
+        )
     for name in sorted(set(truth)):
         total = sum(1 for item in truth if item == name)
         correct = sum(
@@ -180,16 +209,21 @@ def evaluate(
     predicted = [classifier.predict(image).label for image in images]
     report(f"{title} por recorte", truth, predicted)
 
-    clip_truth, clip_predicted = by_clip(sources, truth, predicted)
+    clip_truth, clip_predicted = by_clip(
+        sources, truth, predicted, config.classification.decision_margin
+    )
     report(f"{title} por clip", clip_truth, clip_predicted)
 
     matrix = confusion(clip_truth, clip_predicted)
-    names = sorted(set(clip_truth) | set(clip_predicted))
+    rows = sorted(set(clip_truth))
+    columns = sorted(set(clip_predicted))
     _logger.info("   matriz de confusion por clip (fila = verdadera):")
-    _logger.info("      %-8s %s", "", "  ".join(f"{name:>6}" for name in names))
-    for real in names:
-        row = "  ".join(f"{matrix.get((real, guess), 0):>6}" for guess in names)
-        _logger.info("      %-8s %s", real, row)
+    _logger.info(
+        "      %-8s %s", "", "  ".join(f"{shown(name):>8}" for name in columns)
+    )
+    for real in rows:
+        row = "  ".join(f"{matrix.get((real, guess), 0):>8}" for guess in columns)
+        _logger.info("      %-8s %s", shown(real), row)
 
 
 def main() -> int:

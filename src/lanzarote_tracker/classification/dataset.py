@@ -171,7 +171,7 @@ def load_split(
     return images, names, sources
 
 
-def majority_label(labels: Sequence[str]) -> Optional[str]:
+def majority_label(labels: Sequence[str], margin: float = 0.0) -> Optional[str]:
     """Devuelve la etiqueta mas repetida de un clip.
 
     El sistema decide por clip, no por fotograma suelto: `PhaseDecider` ya pide
@@ -180,19 +180,27 @@ def majority_label(labels: Sequence[str]) -> Optional[str]:
 
     Args:
         labels: Predicciones de los recortes de un clip.
+        margin: Ventaja minima del lider sobre el segundo, en fraccion de los
+            votos. Es `ClassificationConfig.decision_margin`, y se pasa para
+            que medir y ejecutar usen LA MISMA REGLA: si aqui se midiera con
+            mayoria simple y en marcha se exigiera ventaja, el numero del
+            informe no describiria el sistema.
 
     Returns:
-        La etiqueta mas repetida, o None si no hay ninguna. En caso de empate
-        gana la primera por orden alfabetico, para que el resultado no dependa
-        del orden en que llegaron.
+        La etiqueta mas votada, o None si no hay votos o si el lider no saca
+        la ventaja pedida. None significa que el clip se queda sin prediccion,
+        que es lo mismo que hace `PhaseDecider` en marcha.
     """
     if not labels:
         return None
     counts: Dict[str, int] = {}
     for label in labels:
         counts[label] = counts.get(label, 0) + 1
-    best = max(counts.values())
-    return sorted(name for name, count in counts.items() if count == best)[0]
+    ordered = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+    runner_up = ordered[1][1] if len(ordered) > 1 else 0
+    if (ordered[0][1] - runner_up) <= margin * len(labels):
+        return None
+    return ordered[0][0]
 
 
 def resize_for_report(image: Image, height: int) -> Image:

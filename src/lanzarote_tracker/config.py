@@ -543,8 +543,23 @@ class ClassificationConfig:
     #: avion aterriza o despega. Pista 03/21 de GCRR.
     runway_in_use: str = "03"
     available_runways: Tuple[str, ...] = ("03", "21")
-    #: Fotogramas coherentes antes de fijar el veredicto llegada/salida.
+    #: Votos minimos antes de pronunciarse sobre llegada o salida. Vota cada
+    #: fotograma en el que hay avion que clasificar, incluidos los de perfil,
+    #: que votan por NO pronunciarse; los fotogramas sin avion no votan. El
+    #: veredicto es el mas votado, no una racha de fotogramas seguidos: la
+    #: racha resulto ser un detector de tramos afortunados (ver `PhaseDecider`).
     decision_frames: int = 10
+    #: Ventaja minima del lider sobre el segundo, en fraccion de los votos,
+    #: para pronunciarse.
+    #:
+    #: SU PAPEL ES LA ESTABILIDAD, NO EL ACIERTO. Sin ella, en un clip reñido
+    #: el lider cambia con cada voto nuevo y la decision se pone a parpadear:
+    #: se vio en un clip de perfil que quedaba 186 votos a 185. Con un 10 % de
+    #: ventaja exigida, en esos casos el sistema simplemente no se pronuncia.
+    #: No esperes que mejore la precision: medido el 29/11/2026, el nivel de
+    #: acuerdo no distingue los aciertos de los fallos. Con 0 se recupera el
+    #: comportamiento de mayoria simple.
+    decision_margin: float = 0.1
 
 
 # ---------------------------------------------------------------------------

@@ -33,10 +33,9 @@ o con la geometria de la camara.
 
 from __future__ import annotations
 
-from collections import deque
 from dataclasses import dataclass
 from enum import Enum
-from typing import Deque, Dict, Optional, Tuple
+from typing import Dict, Optional, Tuple
 
 from lanzarote_tracker.classification.base import Orientation
 from lanzarote_tracker.config import ClassificationConfig
@@ -118,13 +117,21 @@ def infer_phase(orientation: Orientation, runway: str) -> FlightPhase:
 
 
 class PhaseDecider:
-    """Acumula veredictos por fotograma hasta dar una decision estable.
+    """Acumula los votos de cada fotograma y decide por mayoria.
 
-    Un solo fotograma mal clasificado no debe cambiar la ficha en pantalla, asi
-    que no se da veredicto hasta que los ultimos `config.decision_frames`
-    fotogramas dicen todos lo mismo. Un fotograma sin avion rompe la racha: es
-    la lectura estricta de "fotogramas coherentes" y evita dar por buena una
-    decision cosida a trozos de dos pasadas distintas del avion.
+    POR QUE MAYORIA Y NO UNA RACHA. La primera version exigia
+    `config.decision_frames` fotogramas SEGUIDOS de acuerdo, y resulto ser un
+    detector de rachas afortunadas: en un clip de 3.359 fotogramas, diez
+    seguidos coincidiendo aparecen por azar aunque el clasificador acierte
+    poco, y el veredicto quedaba decidido por el primer tramo con suerte (se
+    vio disparar en el fotograma 9 y, tras reentrenar, en el 53). Ademas las
+    metricas del informe se calculan por mayoria sobre todos los recortes del
+    clip, asi que medir una cosa y ejecutar otra hacia que el numero medido no
+    describiera el sistema. Ahora es la misma regla en los dos sitios.
+
+    Un avion de perfil VOTA, y vota por no pronunciarse: esa es la razon de que
+    `unclear` sea una clase. Un fotograma sin avion no vota, porque no es
+    evidencia de nada.
 
     Attributes:
         config: Configuracion de clasificacion, de la que se toman la cabecera
@@ -154,64 +161,72 @@ class PhaseDecider:
             )
 
         self.config: ClassificationConfig = config
-        self._window: Deque[FlightPhase] = deque(maxlen=config.decision_frames)
+        self._votes: Dict[FlightPhase, int] = {}
         self._seen: int = 0
 
     @property
     def frames(self) -> int:
-        """Fotogramas vistos desde el ultimo reinicio."""
+        """Fotogramas vistos desde el ultimo reinicio, voten o no."""
         return self._seen
 
+    @property
+    def votes(self) -> Dict[FlightPhase, int]:
+        """Votos acumulados por fase."""
+        return dict(self._votes)
+
     def update(self, orientation: Optional[Orientation]) -> PhaseDecision:
-        """Anade la orientacion de un fotograma y devuelve la decision actual.
+        """Anade el voto de un fotograma y devuelve la decision actual.
 
         Args:
             orientation: Orientacion del fotograma, o None si en ese fotograma
-                no habia avion que clasificar.
+                no habia avion que clasificar. Sin avion no hay voto.
 
         Returns:
             La decision acumulada, que sera UNKNOWN hasta reunir
-            `config.decision_frames` fotogramas coherentes.
+            `config.decision_frames` votos.
         """
         self._seen += 1
-        if orientation is None:
-            self._window.append(FlightPhase.UNKNOWN)
-        else:
-            self._window.append(infer_phase(orientation, self.config.runway_in_use))
+        if orientation is not None:
+            phase = infer_phase(orientation, self.config.runway_in_use)
+            self._votes[phase] = self._votes.get(phase, 0) + 1
         return self._decide()
 
     def _decide(self) -> PhaseDecision:
-        """Mira la ventana y decide si ya hay veredicto.
+        """Cuenta los votos y decide.
 
         Returns:
-            La decision: la fase si toda la ventana esta llena y de acuerdo, y
-            UNKNOWN si no. La confianza es la proporcion de la ventana que dice
-            lo mismo que la fase mas repetida, asi que mientras no haya
-            veredicto indica lo cerca que esta.
+            La decision: la fase mas votada en cuanto hay
+            `config.decision_frames` votos, y UNKNOWN antes de eso o si lo mas
+            votado es no pronunciarse. La confianza es la proporcion de votos
+            de la fase lider, asi que tambien dice como de reñido va.
         """
-        if not self._window:
+        total = sum(self._votes.values())
+        if not total:
             return PhaseDecision(FlightPhase.UNKNOWN, 0.0, 0)
 
-        counts: Dict[FlightPhase, int] = {}
-        for phase in self._window:
-            counts[phase] = counts.get(phase, 0) + 1
-        leader = max(counts, key=lambda phase: counts[phase])
-        share = counts[leader] / float(len(self._window))
+        ordered = sorted(self._votes.items(), key=lambda item: (-item[1], item[0].value))
+        leader, best = ordered[0]
+        runner_up = ordered[1][1] if len(ordered) > 1 else 0
+        share = best / float(total)
 
+        # El lider tiene que sacarle una ventaja minima al segundo. Un empate
+        # no es una mayoria, y una ventaja de un voto tampoco: en un clip
+        # reñido el lider cambiaria con cada voto nuevo y la decision se
+        # pondria a parpadear. Ver `ClassificationConfig.decision_margin`.
         decided = (
-            len(self._window) == self._window.maxlen
-            and counts[leader] == len(self._window)
+            total >= self.config.decision_frames
+            and (best - runner_up) > self.config.decision_margin * total
             and leader is not FlightPhase.UNKNOWN
         )
         return PhaseDecision(
             phase=leader if decided else FlightPhase.UNKNOWN,
             confidence=share,
-            frames=len(self._window),
+            frames=total,
         )
 
     def reset(self) -> None:
-        """Olvida los fotogramas acumulados."""
-        self._window.clear()
+        """Olvida los votos acumulados."""
+        self._votes.clear()
         self._seen = 0
 
 
