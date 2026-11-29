@@ -43,7 +43,7 @@ from __future__ import annotations
 
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -284,13 +284,20 @@ class MotionGate:
         self.config: LiveConfig = config
         self._shifts: List[float] = []
         self._previous: Optional[Image] = None
+        self._previous_at: Optional[float] = None
 
     def reset(self) -> None:
         """Olvida las medidas acumuladas y el fotograma anterior."""
         self._shifts.clear()
         self._previous = None
+        self._previous_at = None
 
-    def update(self, frame: Image, bbox: Optional[BoundingBox]) -> Optional[bool]:
+    def update(
+        self,
+        frame: Image,
+        bbox: Optional[BoundingBox],
+        now: Optional[float] = None,
+    ) -> Optional[bool]:
         """Mide el fotograma y dice si el avion esta operando.
 
         SON TRES RESPUESTAS, NO DOS, y la tercera es la que lo hace correcto.
@@ -305,10 +312,17 @@ class MotionGate:
         primeros 19 fotogramas de un avion aparcado: con `decision_frames` en
         10, de sobra para pronunciarse sobre un avion quieto.
 
+        LA MEDIDA VA POR SEGUNDO, no por fotograma. Si fuera por fotograma, su
+        significado dependeria del ritmo de proceso: el mismo avion da cuatro
+        veces mas pixeles a 5 FPS que a 19, asi que el filtro seria mas o menos
+        exigente segun lo cargada que estuviera la maquina.
+
         Args:
             frame: Fotograma completo, en color o en gris.
             bbox: Caja del avion, o None si en este fotograma no hay. Sin caja
                 se olvida el historial: lo que venga despues es otra cosa.
+            now: Marca de tiempo del fotograma, de un reloj monotono. Si es
+                None se toma del reloj; pasarla permite probar sin esperas.
 
         Returns:
             True si opera, False si lleva la ventana entera sin moverse
@@ -318,9 +332,15 @@ class MotionGate:
             self.reset()
             return None
 
+        now = time.monotonic() if now is None else now
         scaled, factor = self._prepare(frame)
         previous, self._previous = self._previous, scaled
-        if previous is None or previous.shape != scaled.shape:
+        previous_at, self._previous_at = self._previous_at, now
+        if previous is None or previous_at is None or previous.shape != scaled.shape:
+            return None
+
+        seconds = now - previous_at
+        if seconds <= 0:
             return None
 
         shift = self._relative_shift(previous, scaled, self._scale_box(bbox, factor))
@@ -328,13 +348,13 @@ class MotionGate:
             # Sin puntos suficientes no se inventa una respuesta.
             return None
 
-        self._shifts.append(shift)
+        self._shifts.append(shift / seconds)
         if len(self._shifts) > self.config.motion_window_frames:
             self._shifts.pop(0)
 
         if (
             len(self._shifts) >= self.config.motion_min_frames
-            and self.relative_shift() >= self.config.min_relative_shift_px
+            and self.relative_shift() >= self.config.min_relative_shift_px_per_second
         ):
             return True
         if len(self._shifts) < self.config.motion_window_frames:
@@ -349,7 +369,8 @@ class MotionGate:
 
         Returns:
             La mediana de los desplazamientos relativos de la ventana, en
-            pixeles a `config.motion_scale_width`. 0 si no hay medidas.
+            pixeles POR SEGUNDO a `config.motion_scale_width`. 0 si no hay
+            medidas.
         """
         if not self._shifts:
             return 0.0
@@ -679,6 +700,13 @@ class FrameGrabber:
         self._last_delivered: int = 0
         self._last_frame_at: float = clock()
         self._lock = threading.Lock()
+        # Aviso de que hay fotograma nuevo. SIN ESTO el bucle principal tiene
+        # que sondear, y en Windows `time.sleep` de 5 ms duerme unos 15 por la
+        # resolucion del temporizador: medido el 29/11/2026, el bucle se iba
+        # 210 ms por fotograma esperando, mas que todo el trabajo junto. Y era
+        # peor cuanto MAS rapido fuera el proceso, porque llegaba antes a
+        # sondear. Con el aviso, el bucle despierta en cuanto hay fotograma.
+        self._ready = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._running: bool = False
 
@@ -730,6 +758,7 @@ class FrameGrabber:
             self._frame = frame
             self._produced += 1
             self._last_frame_at = self._clock()
+        self._ready.set()
         return True
 
     def _connect(self) -> bool:
@@ -776,18 +805,27 @@ class FrameGrabber:
                 pass
             self._capture = None
 
-    def latest(self) -> Optional[Tuple[int, Image]]:
+    def latest(self, timeout: float = 0.0) -> Optional[Tuple[int, Image]]:
         """Devuelve el ultimo fotograma, solo si es uno que no se ha procesado.
 
+        Args:
+            timeout: Segundos que se espera a que llegue uno nuevo. Con 0 se
+                vuelve enseguida. ESPERAR AQUI, y no sondear con `sleep` en el
+                bucle, es lo que evita la penalizacion del temporizador de
+                Windows: ver el comentario de `_ready`.
+
         Returns:
-            El par (numero de fotograma, imagen), o None si todavia no hay
-            ninguno nuevo. Devolver None en vez de repetir el anterior es lo
-            que permite al bucle principal esperar en vez de procesar dos veces
-            la misma imagen.
+            El par (numero de fotograma, imagen), o None si no hay ninguno
+            nuevo. Devolver None en vez de repetir el anterior es lo que
+            permite al bucle principal esperar en vez de procesar dos veces la
+            misma imagen.
         """
+        if timeout > 0:
+            self._ready.wait(timeout)
         with self._lock:
             if self._frame is None or self._produced == self._last_delivered:
                 return None
+            self._ready.clear()
             self._last_delivered = self._produced
             self._delivered += 1
             return self._produced, self._frame
@@ -958,7 +996,14 @@ class LivePipeline:
             )
 
         if self._grabber is None:
-            capture_config = self.config.capture
+            # El directo se pide a MENOS resolucion que los clips. Decodificar
+            # 1080p a 60 fps se come el 57 % de un nucleo sin parar, y con la
+            # CPU asi todas las etapas iban tres veces mas lentas. Los clips se
+            # siguen grabando a `capture.max_height`, que es con lo que estan
+            # medidos el dataset y la comparacion de detectores.
+            capture_config = replace(
+                self.config.capture, max_height=self.live.stream_max_height
+            )
 
             def open_capture() -> Any:
                 """Resuelve la URL del directo y abre el stream.
@@ -1021,7 +1066,7 @@ class LivePipeline:
         # Un avion quieto no esta llegando ni saliendo: su caja se dibuja, pero
         # ni abre episodio ni vota. Ver `MotionGate`, que explica de donde sale
         # esta regla y por que sobre clips no hacia falta.
-        moving = self.motion.update(frame, state.bbox)
+        moving = self.motion.update(frame, state.bbox, now)
         operating = state.bbox is not None and moving is True
 
         event = self.episodes.update(operating, now)

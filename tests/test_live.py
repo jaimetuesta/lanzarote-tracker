@@ -455,6 +455,21 @@ PLANE_HEIGHT, PLANE_WIDTH = PLANE_PATCH.shape[:2]
 VIEW_HEIGHT, VIEW_WIDTH = 300, 400
 #: Pixeles que avanza en cada fotograma lo que se mueva.
 STEP = 3
+#: Ritmo al que se simula que se procesan los fotogramas. El filtro mide
+#: pixeles POR SEGUNDO, asi que sin reloj no se puede comprobar su umbral.
+PROCESSED_FPS = 10.0
+
+
+def _at(index: int) -> float:
+    """Instante de un fotograma, a `PROCESSED_FPS`.
+
+    Args:
+        index: Numero de fotograma.
+
+    Returns:
+        Los segundos transcurridos.
+    """
+    return index / PROCESSED_FPS
 
 
 def _scene(camera_x: int, plane_x: int) -> np.ndarray:
@@ -525,7 +540,10 @@ def _verdicts(kind: str, count: int, config: LiveConfig) -> List[Optional[bool]]
     """
     gate = MotionGate(config)
     frames, boxes = _sequence(kind, count)
-    return [gate.update(frame, box) for frame, box in zip(frames, boxes)]
+    return [
+        gate.update(frame, box, _at(index))
+        for index, (frame, box) in enumerate(zip(frames, boxes))
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -637,13 +655,13 @@ def test_losing_the_plane_forgets_the_history(live_config: LiveConfig) -> None:
     """
     gate = MotionGate(live_config)
     frames, boxes = _sequence("rodando", live_config.motion_window_frames)
-    for frame, box in zip(frames, boxes):
-        gate.update(frame, box)
+    for index, (frame, box) in enumerate(zip(frames, boxes)):
+        gate.update(frame, box, _at(index))
 
-    assert gate.update(frames[-1], None) is None
+    assert gate.update(frames[-1], None, _at(99)) is None
     assert gate.relative_shift() == pytest.approx(0.0)
     # Sin fotograma anterior con el que comparar, el siguiente no decide nada.
-    assert gate.update(frames[0], boxes[0]) is None
+    assert gate.update(frames[0], boxes[0], _at(100)) is None
 
 
 def test_a_featureless_frame_decides_nothing(live_config: LiveConfig) -> None:
@@ -657,7 +675,8 @@ def test_a_featureless_frame_decides_nothing(live_config: LiveConfig) -> None:
     box = (120, PLANE_TOP, PLANE_WIDTH, PLANE_HEIGHT)
 
     verdicts = [
-        gate.update(blank, box) for _ in range(live_config.motion_window_frames + 3)
+        gate.update(blank, box, _at(index))
+        for index in range(live_config.motion_window_frames + 3)
     ]
 
     assert all(verdict is None for verdict in verdicts)
@@ -793,7 +812,7 @@ def _run(pipeline: LivePipeline, frames: Sequence[np.ndarray], start: int = 0):
     """
     result = None
     for offset, frame in enumerate(frames):
-        result = pipeline.process(frame, index=start + offset, now=float(start + offset))
+        result = pipeline.process(frame, index=start + offset, now=_at(start + offset))
     return result
 
 
@@ -868,12 +887,12 @@ def test_closing_an_episode_throws_the_votes_away() -> None:
     assert decided.decision.phase is not FlightPhase.UNKNOWN
 
     events = [
-        pipeline.process(blank, index=30 + step, now=float(30 + step)).event
+        pipeline.process(blank, index=30 + step, now=_at(30 + step)).event
         for step in range(4)
     ]
     assert EpisodeEvent.ENDED in events
 
-    after = pipeline.process(frames[0], index=35, now=35.0)
+    after = pipeline.process(frames[0], index=35, now=_at(35))
     assert after.decision.phase is FlightPhase.UNKNOWN
     assert after.decision.frames == 0
 
@@ -887,7 +906,7 @@ def test_closing_an_episode_also_resets_the_tracker() -> None:
 
     _run(pipeline, frames)
     for step in range(4):
-        pipeline.process(blank, index=15 + step, now=float(15 + step))
+        pipeline.process(blank, index=15 + step, now=_at(15 + step))
 
     assert isinstance(manager, FakeManager)
     assert manager.resets == 1
@@ -901,9 +920,7 @@ def test_the_card_follows_what_the_camera_sees() -> None:
     pipeline.board.add(_card("aaa", FlightPhase.ARRIVAL), now=0.0)
     pipeline.board.add(_card("bbb", FlightPhase.DEPARTURE), now=1.0)
 
-    result = None
-    for offset, frame in enumerate(frames):
-        result = pipeline.process(frame, index=offset, now=2.0)
+    result = _run(pipeline, frames)
 
     assert result is not None
     assert result.info is not None
@@ -929,7 +946,7 @@ def test_the_summary_says_how_many_frames_were_dropped() -> None:
     pipeline = _pipeline([None])
 
     assert "No se proceso" in pipeline.summary()
-    pipeline.process(frames[0], index=1, now=0.0)
+    pipeline.process(frames[0], index=1, now=_at(1))
     assert "1 fotogramas procesados" in pipeline.summary()
 
 
@@ -1124,3 +1141,89 @@ def test_a_stall_longer_than_the_limit_is_skipped() -> None:
     _, written = write(writer, frame, 0.0, 60.0, config)
 
     assert written == 1
+
+
+def test_the_threshold_does_not_depend_on_the_processing_rate(
+    live_config: LiveConfig,
+) -> None:
+    """El mismo avion da el mismo veredicto vaya la maquina rapida o lenta.
+
+    Es el fallo que tenia medir en pixeles por FOTOGRAMA: el mismo avion daba
+    cuatro veces mas pixeles a 5 FPS que a 19, asi que el filtro era mas o
+    menos exigente segun lo cargada que estuviera la maquina. Aqui se le pasa
+    la MISMA secuencia a dos ritmos distintos y tiene que contestar igual.
+
+    Args:
+        live_config: Configuracion del directo.
+    """
+    frames, boxes = _sequence("rodando", live_config.motion_window_frames)
+
+    verdicts = []
+    for fps in (5.0, 20.0):
+        gate = MotionGate(live_config)
+        answers = [
+            gate.update(frame, box, index / fps)
+            for index, (frame, box) in enumerate(zip(frames, boxes))
+        ]
+        verdicts.append(answers[-1])
+
+    assert verdicts[0] is verdicts[1] is True
+
+
+def test_a_frame_that_arrives_at_the_same_instant_decides_nothing(
+    live_config: LiveConfig,
+) -> None:
+    """Sin tiempo entre dos fotogramas no hay velocidad que medir.
+
+    Args:
+        live_config: Configuracion del directo.
+    """
+    gate = MotionGate(live_config)
+    frames, boxes = _sequence("rodando", 3)
+
+    assert gate.update(frames[0], boxes[0], 1.0) is None
+    assert gate.update(frames[1], boxes[1], 1.0) is None
+
+
+def test_waiting_for_a_frame_returns_as_soon_as_it_arrives(
+    live_config: LiveConfig,
+) -> None:
+    """Esperar al aviso del lector no cuesta el plazo entero.
+
+    Sondear con `sleep` costaba unos 15 ms por vuelta en Windows, mas que todo
+    el procesamiento junto. Aqui se comprueba que, con fotograma disponible,
+    la espera vuelve enseguida.
+
+    Args:
+        live_config: Configuracion del directo.
+    """
+    import time as clock
+
+    capture = FakeCapture(frames=10)
+    grabber = FrameGrabber(lambda: capture, live_config, sleep=lambda _: None)
+    grabber.pump()
+
+    start = clock.monotonic()
+    latest = grabber.latest(timeout=5.0)
+
+    assert latest is not None
+    assert clock.monotonic() - start < 0.5
+
+
+def test_waiting_without_a_frame_gives_up_after_the_timeout(
+    live_config: LiveConfig,
+) -> None:
+    """Sin fotograma, la espera acaba en el plazo y el bucle puede comprobar
+    si el stream se ha cortado.
+
+    Args:
+        live_config: Configuracion del directo.
+    """
+    import time as clock
+
+    capture = FakeCapture(frames=10)
+    grabber = FrameGrabber(lambda: capture, live_config, sleep=lambda _: None)
+
+    start = clock.monotonic()
+    assert grabber.latest(timeout=0.2) is None
+    assert 0.15 < clock.monotonic() - start < 1.0

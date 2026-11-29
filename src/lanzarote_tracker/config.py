@@ -785,10 +785,16 @@ class LiveConfig:
     reconnect_backoff_seconds: float = 2.0
     #: Tope de esa espera, para no acabar esperando minutos.
     max_backoff_seconds: float = 30.0
-    #: Espera del bucle principal cuando todavia no hay un fotograma nuevo.
-    #: Es corta a proposito: no es un ritmo de proceso, es no quemar la CPU
-    #: entre fotograma y fotograma.
-    idle_sleep_seconds: float = 0.005
+    #: Segundos que el bucle principal espera a que entre un fotograma nuevo.
+    #:
+    #: SE ESPERA, NO SE SONDEA. La primera version daba vueltas con
+    #: `time.sleep(0.005)`, y en Windows la resolucion del temporizador hace
+    #: que eso duerma unos 15 ms: medido el 29/11/2026, el bucle se iba 210 ms
+    #: por fotograma esperando, mas que todo el trabajo junto, y era PEOR
+    #: cuanto mas rapido fuera el proceso, porque llegaba antes a sondear.
+    #: Ahora el hilo lector avisa y el bucle despierta en cuanto hay fotograma;
+    #: este plazo solo sirve para volver a mirar si el stream se ha cortado.
+    frame_wait_seconds: float = 0.5
 
     # --- Episodios -----------------------------------------------------------
     #: Fotogramas SEGUIDOS sin avion que cierran un episodio.
@@ -850,10 +856,17 @@ class LiveConfig:
     #: Puntos de Shi-Tomasi minimos dentro y fuera de la caja para fiarse de la
     #: medida. Con menos, la mediana la decide el ruido.
     motion_min_points: int = 8
-    #: Desplazamiento relativo minimo entre el avion y el fondo, en pixeles por
-    #: fotograma procesado y a `motion_scale_width`. El ruido de Lucas-Kanade
-    #: anda por tres decimas de pixel, asi que 1,2 queda bien por encima.
-    min_relative_shift_px: float = 1.2
+    #: Desplazamiento relativo minimo entre el avion y el fondo, en pixeles POR
+    #: SEGUNDO y a `motion_scale_width`.
+    #:
+    #: POR SEGUNDO Y NO POR FOTOGRAMA. La primera version lo media por
+    #: fotograma procesado, y entonces su significado dependia del ritmo: el
+    #: mismo avion da cuatro veces mas pixeles a 5 FPS que a 19, asi que el
+    #: filtro se volvia mas o menos exigente segun lo cargada que estuviera la
+    #: maquina. Dividiendo por el tiempo transcurrido, el umbral mide lo que
+    #: dice que mide. Como el fotograma se reescala siempre a
+    #: `motion_scale_width`, tampoco depende de la resolucion del directo.
+    min_relative_shift_px_per_second: float = 6.0
 
     # --- Fichas de vuelo en vivo ---------------------------------------------
     #: Segundos que una ficha emitida por el seguimiento ADS-B sigue valiendo.
@@ -863,6 +876,22 @@ class LiveConfig:
     #: Segundos entre consultas ADS-B del hilo de identificacion. Si es None se
     #: usa `IdentificationConfig.poll_seconds`.
     adsb_poll_seconds: Optional[float] = None
+
+    # --- Lectura del directo -------------------------------------------------
+    #: Altura maxima que se le pide a yt-dlp PARA EL DIRECTO.
+    #:
+    #: 720 Y NO 1080, MEDIDO EL 29/11/2026. El directo se emite en 1080p a 60
+    #: fps, y decodificarlo entero cuesta 9,5 ms por fotograma: el hilo lector
+    #: se come el 57 % de un nucleo sin parar, aunque se tire el 94 % de lo que
+    #: lee. Con la CPU asi de cargada, TODAS las etapas del pipeline iban tres
+    #: veces mas lentas que sobre un clip (125 ms por fotograma frente a 43).
+    #: A 720p la lectura baja a 3,7 ms y el hilo al 22 %, y ademas la mitad de
+    #: pixeles abarata la deteccion, el HUD, los recortes y la escritura.
+    #:
+    #: Esto NO cambia el sistema base: los clips se siguen grabando con
+    #: `CaptureConfig.max_height` (1080), que es la resolucion con la que estan
+    #: medidos el dataset y la comparacion de detectores del informe.
+    stream_max_height: int = 720
 
     # --- Pantalla ------------------------------------------------------------
     window_name: str = "LanzaroteTracker en directo"

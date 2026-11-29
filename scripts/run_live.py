@@ -120,8 +120,10 @@ def write_against_the_clock(
     if now - next_write > config.live.max_catch_up_seconds:
         # Un paron tan largo que rellenarlo serian cientos de copias: se salta
         # el hueco y el video da un salto, que es el mal menor.
-        _logger.debug(
-            "Se salta un hueco de %.1f s en el video.", now - next_write
+        _logger.warning(
+            "Se salta un hueco de %.1f s en el video: el proceso se ha "
+            "quedado atras.",
+            now - next_write,
         )
         next_write = now
 
@@ -195,7 +197,10 @@ def run(
                 code = 1
                 break
 
-            latest = grabber.latest()
+            # Se ESPERA al aviso del hilo lector en vez de sondear: sondear
+            # con `sleep` cuesta unos 15 ms por vuelta en Windows, y eso se
+            # comia mas tiempo que todo el procesamiento junto.
+            latest = grabber.latest(timeout=config.live.frame_wait_seconds)
             if latest is None:
                 moment = time.monotonic()
                 if grabber.is_stale() and moment - last_stale_warning > 10.0:
@@ -205,7 +210,6 @@ def run(
                         "reconectando.",
                         config.live.stale_after_seconds,
                     )
-                time.sleep(config.live.idle_sleep_seconds)
                 continue
 
             index, frame = latest
