@@ -16,6 +16,13 @@ import numpy as np
 import pytest
 
 from lanzarote_tracker.classification.annotations import ClipLabel
+from lanzarote_tracker.classification.arrival_departure import (
+    PHASE_TABLE,
+    FlightPhase,
+    PhaseDecider,
+    infer_phase,
+)
+from lanzarote_tracker.classification.base import Orientation
 from lanzarote_tracker.classification.bow import BowOrientationClassifier
 from lanzarote_tracker.classification.dataset import (
     CROP_EXTENSION,
@@ -436,3 +443,147 @@ def test_the_clip_decides_by_majority(votes: List[str], expected: str) -> None:
         expected: Lo que debe salir.
     """
     assert majority_label(votes) == expected
+
+
+# ---------------------------------------------------------------------------
+# arrival_departure: orientacion + pista -> llegada o salida
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize(
+    ("label", "runway", "expected"),
+    [
+        ("front", "03", FlightPhase.ARRIVAL),
+        ("back", "03", FlightPhase.DEPARTURE),
+        ("front", "21", FlightPhase.DEPARTURE),
+        ("back", "21", FlightPhase.ARRIVAL),
+    ],
+)
+def test_the_runway_in_use_flips_the_meaning_of_the_orientation(
+    label: str, runway: str, expected: FlightPhase
+) -> None:
+    """La misma orientacion significa lo contrario segun la cabecera en uso.
+
+    Es el motivo de que haga falta la pista: ver un avion de frente no dice por
+    si solo si llega o sale.
+
+    Args:
+        label: Orientacion clasificada.
+        runway: Cabecera en uso.
+        expected: Fase que debe salir.
+    """
+    assert infer_phase(Orientation(label), runway) == expected
+
+
+def test_an_unknown_runway_is_rejected() -> None:
+    """Una cabecera que no es de GCRR se avisa y dice donde se configura."""
+    with pytest.raises(ValueError, match="Cabecera desconocida"):
+        infer_phase(Orientation("front"), "09")
+
+
+def test_an_orientation_the_table_does_not_know_gives_unknown() -> None:
+    """Si el clasificador no se pronuncia, tampoco se deduce la fase."""
+    assert infer_phase(Orientation("de perfil"), "03") == FlightPhase.UNKNOWN
+
+
+def test_there_is_no_verdict_until_enough_coherent_frames(
+    classification: ClassificationConfig,
+) -> None:
+    """Hasta reunir decision_frames coherentes no hay veredicto.
+
+    Args:
+        classification: Configuracion de clasificacion.
+    """
+    config = replace(classification, decision_frames=4, runway_in_use="03")
+    decider = PhaseDecider(config)
+
+    decisions = [decider.update(Orientation("front")) for _ in range(4)]
+
+    assert [item.phase for item in decisions[:3]] == [FlightPhase.UNKNOWN] * 3
+    assert decisions[3].phase == FlightPhase.ARRIVAL
+    assert decisions[3].confidence == pytest.approx(1.0)
+
+
+def test_one_bad_frame_does_not_change_the_verdict(
+    classification: ClassificationConfig,
+) -> None:
+    """Un fotograma mal clasificado no vuelca la decision, solo la retrasa.
+
+    Es justo para lo que esta el decisor: la ficha en pantalla no puede ir
+    cambiando de "llegada" a "salida" por un fotograma suelto.
+
+    Args:
+        classification: Configuracion de clasificacion.
+    """
+    config = replace(classification, decision_frames=3, runway_in_use="03")
+    decider = PhaseDecider(config)
+
+    for _ in range(3):
+        decider.update(Orientation("front"))
+    intruder = decider.update(Orientation("back"))
+    recovered = [decider.update(Orientation("front")) for _ in range(3)]
+
+    assert intruder.phase == FlightPhase.UNKNOWN
+    assert recovered[-1].phase == FlightPhase.ARRIVAL
+    # El intruso NUNCA llego a imponer su propia fase.
+    assert FlightPhase.DEPARTURE not in [item.phase for item in recovered]
+
+
+def test_a_frame_without_a_plane_breaks_the_streak(
+    classification: ClassificationConfig,
+) -> None:
+    """Un fotograma sin avion corta la racha en vez de ignorarse.
+
+    Si se ignorara, una decision podria coserse con trozos de dos pasadas
+    distintas del avion, que es justo lo que no se quiere.
+
+    Args:
+        classification: Configuracion de clasificacion.
+    """
+    config = replace(classification, decision_frames=3, runway_in_use="03")
+    decider = PhaseDecider(config)
+
+    decider.update(Orientation("front"))
+    decider.update(Orientation("front"))
+    gap = decider.update(None)
+
+    assert gap.phase == FlightPhase.UNKNOWN
+    assert decider.update(Orientation("front")).phase == FlightPhase.UNKNOWN
+
+
+def test_resetting_forgets_everything(classification: ClassificationConfig) -> None:
+    """Tras reiniciar hay que volver a reunir los fotogramas.
+
+    Args:
+        classification: Configuracion de clasificacion.
+    """
+    config = replace(classification, decision_frames=2, runway_in_use="03")
+    decider = PhaseDecider(config)
+
+    decider.update(Orientation("front"))
+    decider.update(Orientation("front"))
+    decider.reset()
+
+    assert decider.frames == 0
+    assert decider.update(Orientation("front")).phase == FlightPhase.UNKNOWN
+
+
+def test_a_decider_without_frames_to_decide_is_rejected(
+    classification: ClassificationConfig,
+) -> None:
+    """Con decision_frames a cero no se decidiria nunca, y se avisa.
+
+    Args:
+        classification: Configuracion de clasificacion.
+    """
+    with pytest.raises(ValueError, match="decision_frames"):
+        PhaseDecider(replace(classification, decision_frames=0))
+
+
+def test_the_configured_runway_is_one_of_the_known_ones() -> None:
+    """La cabecera que trae la configuracion esta en la tabla.
+
+    Si se cambiase a una cabecera sin fila en la tabla, el sistema fallaria en
+    marcha y no al arrancar.
+    """
+    config = get_config().classification
+    assert (("front", config.runway_in_use)) in PHASE_TABLE
+    assert set(config.available_runways) == {key[1] for key in PHASE_TABLE}

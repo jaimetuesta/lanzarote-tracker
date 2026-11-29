@@ -21,12 +21,20 @@ from __future__ import annotations
 import argparse
 from dataclasses import replace
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Tuple
 
 import cv2
+import numpy as np
 
 from lanzarote_tracker.capture.recorder import ClipMetadata, clip_time_utc, load_clip_metadata
-from lanzarote_tracker.classification.arrival_departure import FlightPhase
+from lanzarote_tracker.classification.arrival_departure import (
+    FlightPhase,
+    PhaseDecider,
+    PhaseDecision,
+)
+from lanzarote_tracker.classification.base import OrientationClassifier
+from lanzarote_tracker.classification.dataset import crop_box
+from lanzarote_tracker.classification.factory import create_classifier
 from lanzarote_tracker.common.debug import DebugRecorder
 from lanzarote_tracker.common.fps import FpsMeter
 from lanzarote_tracker.common.io_utils import is_quit_key, open_video, video_properties
@@ -41,15 +49,25 @@ from lanzarote_tracker.visualization.hud import draw_hud
 
 _logger = get_logger(__name__)
 
+Image = np.ndarray
+
 #: Color de la caja segun venga de una deteccion o del seguimiento, en BGR.
 #: Distinguirlas de un vistazo es lo que permite ver si el seguimiento aguanta.
 DETECTION_COLOR = (0, 255, 0)
+
+#: Como se lee cada fase en pantalla.
+PHASE_TEXT = {
+    FlightPhase.ARRIVAL: "llegada",
+    FlightPhase.DEPARTURE: "salida",
+    FlightPhase.UNKNOWN: "",
+}
 TRACKING_COLOR = (0, 200, 255)
 
 
 def find_flight(
     metadata: Optional[ClipMetadata],
     config: AppConfig,
+    phase: FlightPhase = FlightPhase.UNKNOWN,
 ) -> Optional[FlightInfo]:
     """Busca la ficha del vuelo que sale en el clip.
 
@@ -68,6 +86,10 @@ def find_flight(
     Args:
         metadata: Metadatos del clip, o None si no los tiene.
         config: Configuracion de la aplicacion.
+        phase: Fase deducida POR VISION, que se usa para descartar candidatos
+            incompatibles. Va en este sentido y nunca al reves: rellenar la
+            fase con el movimiento de ADS-B seria evaluar el sistema contra si
+            mismo.
 
     Returns:
         La ficha del vuelo, o None si no se encuentra ninguna.
@@ -79,7 +101,7 @@ def find_flight(
         return None
 
     moment = clip_time_utc(metadata, offset_seconds=metadata.duration_seconds / 2.0)
-    found = candidates_for(records, moment, FlightPhase.UNKNOWN, config.identification)
+    found = candidates_for(records, moment, phase, config.identification)
     if not found:
         _logger.info("Ninguna ficha de vuelo cuadra con la hora del clip.")
         return None
@@ -98,13 +120,71 @@ def find_flight(
     ]
     if others:
         _logger.warning(
-            "La ficha es solo la mas cercana en el tiempo: habia %d vuelos mas "
-            "en la ventana (%s). Mientras no haya clasificacion por vision, "
-            "puede no ser el avion que se ve.",
+            "De los candidatos compatibles se coge el mas cercano en el "
+            "tiempo: habia %d mas en la ventana (%s), asi que puede no ser el "
+            "avion que se ve.",
             len(others),
             ", ".join(others),
         )
     return best.info
+
+
+def load_classifier(config: AppConfig) -> Optional[OrientationClassifier]:
+    """Carga el clasificador de orientacion si esta entrenado.
+
+    Que no lo este es normal: el sistema sigue funcionando sin el, solo que no
+    dice si el avion llega o sale. Por eso se avisa y se sigue en vez de parar.
+
+    Args:
+        config: Configuracion de la aplicacion.
+
+    Returns:
+        El clasificador cargado, o None si todavia no hay modelo entrenado.
+    """
+    try:
+        classifier = create_classifier(config.classification)
+        classifier.load(config.paths.models)
+    except (FileNotFoundError, NotImplementedError, ValueError) as error:
+        _logger.warning(
+            "Sin clasificador de orientacion (%s). Se sigue sin deducir "
+            "llegada o salida.",
+            error,
+        )
+        return None
+    return classifier
+
+
+def classify(
+    classifier: Optional[OrientationClassifier],
+    decider: Optional[PhaseDecider],
+    frame: Image,
+    bbox: Optional[Tuple[int, int, int, int]],
+    config: AppConfig,
+) -> PhaseDecision:
+    """Clasifica el recorte del fotograma y actualiza la decision acumulada.
+
+    Args:
+        classifier: Clasificador de orientacion, o None si no hay.
+        decider: Decisor de fase, o None si no hay clasificador.
+        frame: Fotograma completo.
+        bbox: Caja del avion, o None si en este fotograma no hay.
+        config: Configuracion de la aplicacion.
+
+    Returns:
+        La decision acumulada. Siempre UNKNOWN si no hay clasificador.
+    """
+    if classifier is None or decider is None:
+        return PhaseDecision(FlightPhase.UNKNOWN)
+    if bbox is None:
+        return decider.update(None)
+
+    try:
+        crop = crop_box(frame, bbox, config.classification.crop_margin)
+        orientation = classifier.predict(crop)
+    except (ValueError, RuntimeError) as error:
+        _logger.debug("No se pudo clasificar el recorte: %s", error)
+        return decider.update(None)
+    return decider.update(orientation)
 
 
 def run(config: AppConfig, clip_path: Path, save_video: bool, show: bool) -> int:
@@ -145,6 +225,8 @@ def run(config: AppConfig, clip_path: Path, save_video: bool, show: bool) -> int
         _logger.error("%s", error)
         return 1
 
+    classifier = load_classifier(config)
+    decider = PhaseDecider(config.classification) if classifier is not None else None
     manager = TrackingManager(detector, tracker, config.tracking)
     recorder = DebugRecorder("tracker", config.debug)
     meter = FpsMeter(window=config.visualization.fps_window)
@@ -176,6 +258,7 @@ def run(config: AppConfig, clip_path: Path, save_video: bool, show: bool) -> int
     detections = 0
     tracked = 0
     lost = 0
+    settled = FlightPhase.UNKNOWN
     try:
         while True:
             ok, frame = capture.read()
@@ -192,6 +275,20 @@ def run(config: AppConfig, clip_path: Path, save_video: bool, show: bool) -> int
             else:
                 tracked += 1
                 label = "avion (seguimiento)"
+
+            decision = classify(classifier, decider, frame, state.bbox, config)
+            if decision.phase is not FlightPhase.UNKNOWN:
+                label = f"{label} - {PHASE_TEXT[decision.phase]}".strip(" -")
+                if decision.phase is not settled:
+                    # La vision ya se ha pronunciado: se vuelve a buscar la
+                    # ficha descartando los vuelos de la otra fase.
+                    settled = decision.phase
+                    info = find_flight(metadata, config, decision.phase) or info
+                    _logger.info(
+                        "Por vision es una %s (fotograma %d).",
+                        PHASE_TEXT[decision.phase],
+                        state.frame_index,
+                    )
 
             annotated = draw_hud(
                 frame,
