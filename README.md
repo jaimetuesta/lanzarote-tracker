@@ -78,7 +78,7 @@ flowchart TD
     subgraph EXT["Ampliaciones (NO base)"]
         E1[1. Filtro de Kalman]
         E2[2. Compensación de movimiento<br/>de cámara con homografía]
-        E3[3. Funcionamiento en directo]
+        E3[3. Funcionamiento en directo<br/>IMPLEMENTADA]
         E4[4. Seguridad con texturas]
     end
 
@@ -148,11 +148,15 @@ Todos los scripts aceptan `--help`.
 | `scripts/record_clips.py` | Graba clips del directo con metadatos | Funciona |
 | `scripts/extract_frames.py` | Extrae fotogramas de los clips | Funciona |
 | `scripts/build_dataset.py` | División train/val/test por clips completos | Funciona |
-| `scripts/train_classifier.py` | Entrena el clasificador de orientación | Pendiente |
-| `scripts/run_tracker.py` | Detección + seguimiento + clasificación + ficha | Pendiente |
+| `scripts/label_orientation.py` | Etiqueta a mano la orientación de cada clip | Funciona |
+| `scripts/train_classifier.py` | Entrena el clasificador de orientación | Funciona |
+| `scripts/cross_validate.py` | Validación cruzada por clips sobre todo el dataset | Funciona |
+| `scripts/run_tracker.py` | Detección + seguimiento + clasificación + ficha | Funciona |
+| `scripts/run_live.py` | Lo mismo, pero en directo | **Ampliación** |
 
-Los scripts marcados como pendientes **arrancan sin error** y fallan con un mensaje que
-dice exactamente qué módulos faltan por implementar.
+`scripts/main.py` sigue siendo parcial: arranca sin error y avisa de lo que todavía no
+encadena. `scripts/run_live.py` es una **ampliación**, no alcance base: el sistema que
+se evalúa trabaja sobre clips grabados.
 
 Orden de trabajo habitual:
 
@@ -165,7 +169,9 @@ python scripts/run_security.py
 python scripts/record_clips.py --count 5 --seconds 60
 python scripts/extract_frames.py
 python scripts/build_dataset.py
+python scripts/label_orientation.py
 python scripts/train_classifier.py
+python scripts/cross_validate.py
 python scripts/run_tracker.py data/clips/<clip>.mp4
 ```
 
@@ -197,7 +203,7 @@ python -m pytest -q
 │   ├── classification/        interfaz + bow + cnn + llegada/salida
 │   ├── identification/        ADS-B, adsbdb, OpenSky, emparejamiento, ficha
 │   ├── visualization/         cajas, ficha superpuesta, FPS incrustado
-│   └── extensions/            SOLO stubs de las ampliaciones
+│   └── extensions/            ampliaciones: directo hecho, las otras tres son stubs
 ├── scripts/                   puntos de entrada ejecutables
 ├── notebooks/                 exploración y figuras del informe
 ├── calibration/images|results fotos del tablero y K, distorsión, RMS (se versiona)
@@ -233,12 +239,15 @@ python -m pytest -q
 | `tracking.optical_flow` | Lucas-Kanade sobre puntos Shi-Tomasi | **Hecho** |
 | `tracking.mean_shift` | meanShift sobre histograma de tono | **Hecho** |
 | `tracking.manager` | Detectar cada K + seguir | **Hecho** |
-| `classification.bow` | SIFT + K-means + SVM | Pendiente |
+| `classification.annotations` | Etiquetas a mano, una por clip | **Hecho** |
+| `classification.bow` | SIFT + K-means + SVM, tres clases | **Hecho**, línea base |
+| `classification.metrics` | Acierto, equilibrada, agregación por clip | **Hecho** |
 | `classification.cnn` | CNN propia | Opcional, pendiente |
-| `classification.arrival_departure` | Llegada o salida | Pendiente |
+| `classification.arrival_departure` | Llegada o salida por mayoría | **Hecho** |
 | `identification` | ADS-B, adsbdb, OpenSky, emparejamiento, ficha | **Hecho** |
 | `visualization` | Cajas, ficha, FPS incrustado | **Hecho** |
-| `extensions` | Las cuatro ampliaciones | Stubs, NO base |
+| `extensions.live` | Sistema completo en directo | **Hecho**, NO base |
+| `extensions` (las otras tres) | Kalman, homografía, texturas | Stubs, NO base |
 
 ---
 
@@ -272,16 +281,79 @@ Dos consideraciones para el informe:
 
 ---
 
+## Resultado del clasificador de orientación
+
+El número que vale es el de la **validación cruzada por clips** sobre los 165 clips
+etiquetados, no el de la partición de test. Cada clip se mide exactamente una vez.
+
+```bash
+python scripts/cross_validate.py     # 5 pliegues, unos 40 minutos
+```
+
+| Medida (165 clips) | Resultado | Referencia |
+|---|---|---|
+| Acierto por clip | **64,8 % ± 4,6** | 45,5 % |
+| Exactitud equilibrada por clip | **62,9 % ± 6,4** | 50,0 % |
+| Acierto por recorte | 64,6 % ± 3,9 | — |
+| Equilibrada por recorte | 63,1 % ± 5,2 | — |
+| Clips sin veredicto | 14,5 % | — |
+
+Por clase: `front` 76,0 % (57 de 75), `back` 59,3 % (16 de 27), `unclear` 54,0 %
+(34 de 63).
+
+**La partición de test sola daba 76,9 % y 75,6 %, doce puntos de más.** No era un error:
+con 26 clips de test y una desviación de 6,4 puntos entre pliegues, una partición
+afortunada se desvía eso y más. Es justo para lo que sirve la validación cruzada, y los
+números buenos son los de la tabla. La comparación que cuenta es la **equilibrada**,
+porque las clases están desiguales y decir siempre «de frente» ya acierta el 45,5 %.
+
+---
+
+## Ampliación implementada: funcionamiento en directo
+
+**No es alcance base.** El sistema que se evalúa trabaja sobre clips grabados. Esta
+ampliación pasa el pipeline completo al directo, y vive entera en
+[`src/lanzarote_tracker/extensions/live.py`](src/lanzarote_tracker/extensions/live.py):
+usa las piezas del sistema base pero no modifica ninguna, y un test comprueba que ningún
+módulo base la importa.
+
+```bash
+python scripts/run_live.py
+python scripts/run_live.py --seconds 600 --save-video --no-window
+```
+
+Resuelve tres cosas que en diferido no existen:
+
+| Problema | Cómo se resuelve |
+|---|---|
+| El detector no sigue el ritmo del directo | Un hilo lee sin parar y **se queda solo con el último fotograma**; los demás se descartan y se cuentan. Si se leyera en el bucle de proceso, la imagen se iría quedando minutos atrás. |
+| No hay final del que agregar los votos | El directo se parte en **episodios**: empiezan cuando aparece un avión y acaban cuando deja de verse 45 fotogramas. Al cerrarse se reinician los votos. Un episodio es el equivalente en vivo de un clip, así que la regla de decisión es la misma que se mide en el informe. |
+| Qué vuelo es el que se ve | Aquí **no hace falta cruzar horas**: ADS-B dice qué aviones operan *ahora*. Se elige la ficha compatible con lo que ha visto la cámara y, si ninguna lo es, **no se muestra ficha** en vez de enseñar una que la contradiga. |
+
+No hace falta lanzar `scripts/track_flights.py` aparte: el directo lleva su propio hilo de
+seguimiento ADS-B y guarda las fichas igual que aquel.
+
+El vídeo anotado se escribe **contra el reloj**: cada fotograma se repite o se descarta
+hasta cuadrar con el tiempo real, así que dura lo que duró la sesión. Medir el ritmo y
+confiar en él no funciona — no es constante, y una pasada empezó a 5,9 FPS y acabó a 3,3.
+
+**Limitación conocida.** La reconexión salta cuando `cv2.VideoCapture.read()` devuelve
+fallo, que es lo que hace FFMPEG cuando el directo se corta. Si en vez de fallar se
+quedara colgado, el lector avisaría de que lleva segundos sin recibir nada pero no podría
+forzar la reapertura desde el hilo principal.
+
+---
+
 ## Notas
 
 **Deep learning: aprobado, pero secundario.** El profesor aprobó el uso de *deep
 learning* el 20/11/2026, con la condición de que **esto sigue siendo un proyecto de
-visión por ordenador tradicional**. Por eso los backends por defecto **no cambian**:
-`classic` (detección) y `bow` (clasificación), que se apoyan en técnicas vistas en las
-prácticas. Los backends `coco` y `cnn` son **alternativas opcionales** con las que
-comparar en el informe, y no se empiezan hasta que la línea clásica esté terminada y
-medida: sin `bow` entrenado no hay con qué comparar la CNN. Sus dependencias quedan
-fuera del entorno base, en un extra que se instala aparte:
+visión por ordenador tradicional**. En clasificación el backend por defecto sigue
+siendo `bow`, que se apoya en técnicas de las prácticas. En **detección sí cambió**: el
+28/11/2026 `coco` pasó a ser el de serie con la medida delante (15 aciertos de 16 frente
+a 5, y sin inventarse cajas), y `classic` se conserva como línea base medida para el
+informe. Como consecuencia, **el extra de deep learning ya hace falta para ejecutar el
+sistema**: con el entorno base pelado el detector avisa de cómo instalarlo y no arranca.
 
 ```bash
 pip install -e ".[dl]"

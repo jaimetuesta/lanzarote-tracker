@@ -30,12 +30,92 @@ en vivo en el bloque de seguridad, y es la cámara que se calibra.
 
 ## Ampliaciones (`src/lanzarote_tracker/extensions/`) — NO base
 
-Por orden de prioridad: filtro de Kalman, compensación del movimiento de cámara con
-homografía, funcionamiento en directo, seguridad reforzada con texturas.
+El orden de prioridad era: Kalman, homografía, directo, texturas. **Se alteró el
+29/11/2026 a petición de Javier: la de DIRECTO se hizo primero y está terminada**, por
+ser la que más cambia lo que el sistema puede enseñar. Kalman, homografía y texturas
+siguen siendo stubs.
 
-**Regla:** son solo stubs con docstring y `NotImplementedError`. **No mezcles nada de
-ampliaciones en el código base** y no empieces ninguna hasta que el alcance base esté
-terminado.
+**Regla, que sigue en pie:** las ampliaciones usan el sistema base y **nunca al revés**.
+`extensions/live.py` importa detección, seguimiento, clasificación e identificación tal
+cual, y no modifica ninguno; `tests/test_imports.py` lo comprueba leyendo los imports de
+todo el paquete con `ast`, así que si algún día se cuela el import al revés, salta un
+test. Lo único de una ampliación que vive fuera de `extensions/` son sus **parámetros**,
+en `config.LiveConfig`, porque la regla de no repartir valores mágicos manda igual.
+
+### Funcionamiento en directo (hecho el 29/11/2026)
+
+`python scripts/run_live.py`. Resuelve cosas que en diferido no existen, y **todas las
+decisiones salen de haberlo ejecutado contra el directo y mirar el vídeo**, no de
+suponer:
+
+- **Se descartan fotogramas a propósito.** El detector tarda más que los 33 ms entre
+  fotogramas. Si se leyera en el bucle de proceso, `cv2.VideoCapture` iría acumulando
+  buffer y a los minutos se estaría viendo un avión que ya no está. `FrameGrabber` lee en
+  un hilo y **se queda solo con el último**; cuántos se tiran se cuenta y se escribe,
+  porque es la medida de si el sistema va en vivo.
+- **El directo se parte en EPISODIOS.** Sobre un clip, `PhaseDecider` acumula los votos de
+  principio a fin porque el clip entero es un avión. En directo no hay final: los votos de
+  una salida se sumarían a los de la llegada siguiente. Un episodio empieza cuando aparece
+  un avión y acaba tras `live.episode_gap_frames` (45, segundo y medio) sin verlo; al
+  cerrarse se reinician los votos y el seguidor. **La regla de decisión es la MISMA** que
+  se mide en el informe: un episodio es el equivalente en vivo de un clip.
+- **La ficha se elige mejor que en diferido, y nunca contradice a la vista.** En diferido
+  hay que cruzar horas, y eso es ambiguo (3,5 vuelos de media en ±5 min, el 67 % con
+  llegadas y salidas a la vez). En directo, `FlightBoard` tiene las fichas que ADS-B
+  acaba de emitir. Si la cámara ve una llegada y en la pizarra solo hay salidas,
+  **no se muestra ficha**: enseñarla sería dar por buena una identificación que sabemos
+  incompatible. Una ficha cuya fase ADS-B desconoce sí vale, porque no contradice nada.
+
+- **La cámara se pasa el día mirando aviones APARCADOS, y eso hay que filtrarlo.**
+  Es lo que destapó la primera pasada real de 150 s: el sistema estuvo el **100 % del
+  tiempo «viendo un avión»** y dictó «llegada» con 10 votos. Mirando el vídeo grabado,
+  la cámara estaba encarada a una **palmera** y luego a un **TUI aparcado en el muelle
+  con la escalerilla puesta**. Sobre los clips esto no se veía porque los grababa el
+  disparador de ADS-B justo cuando había una operación. Un avión parado no está
+  llegando ni saliendo: su fotograma **no vota**.
+- **Y OJO, QUE LA CÁMARA SIGUE AL AVIÓN: mirar si la caja se mueve da la respuesta al
+  revés.** Fue el primer intento del filtro y lo tumbó la segunda pasada, donde marcó
+  como «parado» a un **Jet2 rodando a 50 km/h**. La cámara de Flightradar24 persigue al
+  avión, así que mientras lo sigue el avión se queda quieto en el centro y lo que se
+  mueve es el fondo. Lo que sí distingue las dos cosas es el movimiento **relativo**
+  entre avión y fondo, medido con Lucas-Kanade (Práctica 5): puntos de Shi-Tomasi
+  dentro y fuera de la caja, se siguen, y se compara el desplazamiento mediano de cada
+  grupo. Los cuatro casos salen bien: cámara quieta + avión quieto → no opera; cámara
+  quieta + avión rodando → opera; cámara girando sobre un aparcado → **no** opera
+  (los dos grupos se mueven igual); cámara siguiendo al avión → **sí** opera (el de
+  dentro quieto y el fondo pasando). Los cuatro están en `tests/test_live.py` con una
+  escena sintética. Es una versión local y barata de la ampliación 2; **la ampliación 2
+  entera, con homografía para todo el pipeline, sigue sin hacerse**.
+- **El filtro tiene TRES respuestas, no dos**, y la tercera es la que lo hace correcto:
+  sí, no, y «todavía no lo sé». Un fotograma que no se sabe **no vota**. La primera
+  versión daba el beneficio de la duda mientras se llenaba la ventana, y eso dejaba
+  votar a los 19 primeros fotogramas de un avión aparcado: con `decision_frames` en 10,
+  de sobra para pronunciarse sobre un avión quieto. Para decir que **sí** opera bastan
+  `motion_min_frames` medidas; para decir que **no**, se exige la ventana entera,
+  porque un avión puede pararse un momento en la pista sin estar aparcado.
+- **El vídeo anotado se escribe CONTRA EL RELOJ, no a unos FPS medidos.** El ritmo de
+  proceso no es constante ni se puede adivinar: entre detecciones solo corre el flujo
+  óptico, cada `detect_every_k_frames` entra el detector, y el filtro de aviones
+  parados cuesta más cuando hay avión. Una pasada empezó a 5,9 FPS y acabó a 3,3.
+  **Los dos intentos de medirlo fallaron por lados opuestos**: mirando los primeros
+  fotogramas salió un vídeo a 50,6 FPS (diez veces acelerado) y midiendo desde el
+  arranque del bucle, a 1,0, porque los diez segundos de carga del detector contaban
+  como proceso lentísimo. Así que no se adivina: cada fotograma se repite o se descarta
+  hasta cuadrar con el tiempo real, y el vídeo dura lo que duró la sesión. Hay un tope
+  de repeticiones para que un atasco no llene el fichero de copias.
+- **Los avisos del log van por CAMBIO, no por fotograma.** El de «no se muestra ficha»
+  salía en cada uno: 165 líneas idénticas seguidas en una pasada de 180 s, y el log
+  dejaba de servir para leer qué había pasado. Hay un test de que no se repite y otro
+  de que **sí vuelve a avisar** cuando la situación cambia y regresa.
+
+El directo lleva su **propio hilo de seguimiento ADS-B**, así que no hay que lanzar
+`scripts/track_flights.py` aparte; un fallo de red no para el vídeo, solo deja la ficha
+sin actualizar.
+
+**Limitación conocida, no la vendas como resuelta:** la reconexión salta cuando
+`read()` devuelve fallo, que es lo que hace FFMPEG al cortarse el directo. Si en vez de
+fallar se quedara colgado, el lector avisa de que lleva segundos sin recibir nada pero no
+fuerza la reapertura desde el hilo principal.
 
 ## Decisiones técnicas ya tomadas
 
@@ -120,13 +200,20 @@ tradicional**. En la práctica:
   (29/11/2026). Son **TRES clases**, no dos: `front`, `back` y `unclear` (de perfil).
   Con dos, el clasificador no tenía forma de abstenerse y en un clip real dio
   «llegada» de una salida con toda seguridad; como un tercio de los clips son de
-  perfil, el fallo no era raro. Entrenado sobre 1.837 recortes de 165 clips, en **test**
-  da **76,9 % de acierto por clip y 75,6 % de exactitud equilibrada**, frente al 46,2 %
-  y 50,0 % de decir siempre «de frente»; por recorte, 66,2 % y 64,1 %. **La comparación
-  que vale es la equilibrada**, porque las clases están desiguales. El test tiene 26
-  clips (12 front, 10 unclear, 4 back): con 4 clips «de espaldas» ese número no
-  concluye, y para medir en serio hace falta validación cruzada sobre los 165 clips.
-  Antes de cambiar a la CNN hay que medirla contra estos números;
+  perfil, el fallo no era raro;
+- **EL NÚMERO DEL INFORME ES EL DE LA VALIDACIÓN CRUZADA, NO EL DE TEST** (medido el
+  29/11/2026 con `scripts/cross_validate.py`, 5 pliegues por clips completos sobre los
+  165 clips, 40 minutos). Sobre **todos** los clips, cada uno medido exactamente una
+  vez: **64,8 % ± 4,6 de acierto por clip y 62,9 % ± 6,4 de exactitud equilibrada**,
+  frente al 45,5 % y 50,0 % de decir siempre «de frente»; por recorte, 64,6 % ± 3,9 y
+  63,1 % ± 5,2; se queda sin veredicto el 14,5 % de los clips. Por clase, sobre los 165:
+  `front` 76,0 % (57 de 75), `back` 59,3 % (16 de 27), `unclear` 54,0 % (34 de 63).
+  **La partición de test sola daba 76,9 % y 75,6 %, doce puntos de más.** No era un
+  error: con 26 clips y una desviación de 6,4 puntos entre pliegues, una partición
+  afortunada se desvía eso y más. Es exactamente la razón de hacer validación cruzada,
+  y los números buenos son estos. **La comparación que vale sigue siendo la
+  equilibrada**, porque las clases están desiguales. Antes de cambiar a la CNN hay que
+  medirla **con los mismos pliegues**, no contra el número de test;
 - **Un umbral de confianza NO sirve para filtrar los fallos del clasificador** (medido
   el 29/11/2026). Sobre los clips de test, la proporción de recortes que votan lo mismo
   es del 76 % cuando el clip se clasifica bien y del 72 % cuando se clasifica mal, con
@@ -218,6 +305,16 @@ python scripts/camera_test.py
 python scripts/generate_cards.py --sheet
 python scripts/tune_hsv.py
 python scripts/main.py
+
+# Clasificador: entrenar y medir
+python scripts/label_orientation.py
+python scripts/build_dataset.py
+python scripts/train_classifier.py
+python scripts/cross_validate.py          # EL NUMERO DEL INFORME SALE DE AQUI (~40 min)
+
+# Sistema completo
+python scripts/run_tracker.py data/clips/<clip>.mp4
+python scripts/run_live.py --seconds 180 --save-video    # AMPLIACION, no base
 ```
 
 En esta máquina el entorno de la asignatura se llama `voi-lab`
