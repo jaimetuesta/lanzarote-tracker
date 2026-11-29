@@ -473,6 +473,31 @@ class ClassificationConfig:
     cnn_epochs: int = 20
     cnn_learning_rate: float = 1e-3
 
+    # --- Etiquetado manual ---------------------------------------------------
+    #: POR QUE SE ETIQUETA A MANO. La orientacion frente/espaldas no esta en
+    #: ADS-B y no hay forma de deducirla de el: ADS-B da el movimiento
+    #: (llegada o salida), que es otra cosa. Y ni siquiera el movimiento se
+    #: puede copiar, porque ADS-B apunta el despegue o el aterrizaje mientras
+    #: que el avion se ve rodando bastantes minutos antes o despues. Medido
+    #: sobre los 191 clips: en una ventana de +-5 min hay 3,5 vuelos distintos
+    #: de media y en el 67 % de los clips hay llegadas Y salidas a la vez.
+    annotations_filename: str = "orientation.csv"
+    #: Tecla de cada etiqueta en `scripts/label_orientation.py`.
+    labelling_keys: Dict[str, str] = field(
+        default_factory=lambda: {
+            "f": "front",
+            "e": "back",
+            "d": "unclear",
+            "x": "no_plane",
+        }
+    )
+    #: Etiquetas que NO entran en el dataset: el clip se guarda etiquetado para
+    #: no volver a mirarlo, pero se queda fuera del entrenamiento.
+    excluded_labels: Tuple[str, ...] = ("unclear", "no_plane")
+    #: Rejilla del mosaico de revision y altura de cada casilla, en pixeles.
+    review_columns: int = 4
+    review_tile_height: int = 270
+
     # --- Division del dataset ------------------------------------------------
     #: La division SIEMPRE es por clips completos, nunca por fotogramas: dos
     #: fotogramas del mismo clip son casi identicos y contaminarian la validacion.

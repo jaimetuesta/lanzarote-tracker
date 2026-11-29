@@ -88,6 +88,17 @@ No las reabras sin que te lo pidan.
   sistema contra sí mismo.
 - **La ficha solo lleva datos fijos**: modelo, matrícula, origen, destino. **Nunca**
   altura, velocidad ni posición.
+- **Las etiquetas se ponen A MANO (decidido el 29/11/2026), una por clip.** No se
+  pueden sacar de ADS-B por dos razones independientes. La primera: el clasificador
+  predice la **orientación** (frente/espaldas) y ADS-B da el **movimiento** (llegada o
+  salida), que es otra cosa. La segunda: ni siquiera el movimiento se puede copiar,
+  porque ADS-B apunta la hora del **despegue o del aterrizaje** mientras que el avión
+  se ve rodando por la pista bastantes minutos antes o después; medido sobre los 191
+  clips, en una ventana de ±5 min hay **3,5 vuelos distintos de media** y en el **67 %
+  de los clips hay llegadas Y salidas a la vez**. La herramienta es
+  `scripts/label_orientation.py` y la lógica, sin ventanas y con tests, está en
+  `classification/annotations.py`. El movimiento de ADS-B se conserva como **contraste
+  independiente**, nunca como etiqueta.
 - **Dataset:** división train/val/test **por clips completos**, nunca por fotogramas.
   Los clips **no se publican** (fuera de git).
 

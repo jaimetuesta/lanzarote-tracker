@@ -2,6 +2,13 @@
 
 from __future__ import annotations
 
+from lanzarote_tracker.classification.annotations import (
+    ClipLabel,
+    append_label,
+    frames_by_clip,
+    load_labels,
+    usable_labels,
+)
 from lanzarote_tracker.classification.arrival_departure import (
     FlightPhase,
     PhaseDecider,
@@ -14,6 +21,11 @@ from lanzarote_tracker.classification.cnn import CnnOrientationClassifier
 from lanzarote_tracker.classification.factory import create_classifier
 
 __all__ = [
+    "ClipLabel",
+    "append_label",
+    "frames_by_clip",
+    "load_labels",
+    "usable_labels",
     "FlightPhase",
     "PhaseDecider",
     "PhaseDecision",

@@ -141,17 +141,17 @@ class DebugRecorder:
         if not self.steps:
             return None
         tiles = [
-            _make_tile(image, name if titles else "", self.config.mosaic_tile_height)
+            make_tile(image, name if titles else "", self.config.mosaic_tile_height)
             for name, image in self.steps
         ]
-        return _grid(tiles, self.config.mosaic_columns)
+        return make_grid(tiles, self.config.mosaic_columns)
 
     def clear(self) -> None:
         """Olvida los pasos registrados hasta ahora."""
         self.steps.clear()
 
 
-def _make_tile(image: Image, title: str, height: int) -> Image:
+def make_tile(image: Image, title: str, height: int) -> Image:
     """Reescala una imagen a una altura fija y le escribe su titulo encima.
 
     Args:
@@ -174,7 +174,7 @@ def _make_tile(image: Image, title: str, height: int) -> Image:
     return tile
 
 
-def _grid(tiles: Sequence[Image], columns: int) -> Image:
+def make_grid(tiles: Sequence[Image], columns: int) -> Image:
     """Apila casillas de la misma altura en una rejilla.
 
     Args:
@@ -201,4 +201,4 @@ def _grid(tiles: Sequence[Image], columns: int) -> Image:
     return np.vstack(padded)
 
 
-__all__ = ["DebugRecorder", "to_bgr"]
+__all__ = ["DebugRecorder", "make_grid", "make_tile", "to_bgr"]
