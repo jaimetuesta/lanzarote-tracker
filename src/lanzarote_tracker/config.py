@@ -624,16 +624,28 @@ class VisualizationConfig:
     box_thickness: int = 2
     text_color: Tuple[int, int, int] = (255, 255, 255)
     card_background_color: Tuple[int, int, int] = (0, 0, 0)
-    #: Opacidad del fondo de la ficha, de 0 (transparente) a 1 (opaco).
-    card_alpha: float = 0.6
+    #: Opacidad del fondo de la ficha, de 0 (transparente) a 1 (opaco). Con
+    #: 0.6 el fondo del directo se transparentaba lo bastante como para que sus
+    #: rotulos y los de la ficha se mezclaran y no se leyera ninguno.
+    card_alpha: float = 0.78
     card_margin: int = 12
     card_width: int = 320
     card_line_height: int = 24
     font_scale: float = 0.6
     font_thickness: int = 1
-    #: Esquina donde se dibuja el FPS: "top-left", "top-right", "bottom-left",
-    #: "bottom-right".
-    fps_position: str = "top-left"
+    #: DONDE SE PONEN LA FICHA Y EL FPS, Y POR QUE. El directo de Flightradar24
+    #: trae sus propios rotulos fijos, que no se pueden quitar y tapan tres de
+    #: las cuatro esquinas: el parte meteorologico arriba a la izquierda, su
+    #: propia ficha del vuelo arriba a la derecha y el logo WING CAM abajo a la
+    #: izquierda (son las mismas regiones que `DetectionConfig.overlay_regions`
+    #: enmascara para detectar). La unica esquina libre es la de abajo a la
+    #: derecha, y ahi va la ficha.
+    card_anchor: str = "bottom-right"
+    #: Al FPS le toca entonces la esquina inferior izquierda, con un margen en
+    #: x que deja atras el logo WING CAM (185 px de ancho).
+    fps_position: str = "bottom-left"
+    #: Margen (x, y) del FPS respecto a su esquina, en pixeles.
+    fps_margin: Tuple[int, int] = (200, 16)
     #: Fotogramas de la media movil del contador de FPS.
     fps_window: int = 30
     #: El video de entrega debe llevar el FPS incrustado.

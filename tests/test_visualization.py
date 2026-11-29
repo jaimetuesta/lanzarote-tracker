@@ -16,6 +16,7 @@ import numpy as np
 import pytest
 
 from lanzarote_tracker.classification.arrival_departure import FlightPhase
+from lanzarote_tracker.common.fps import _text_origin
 from lanzarote_tracker.config import (
     IdentificationConfig,
     VisualizationConfig,
@@ -433,3 +434,70 @@ def test_an_oversized_card_is_clipped_to_the_frame(
     narrow = np.full((240, 300, 3), 128, dtype=np.uint8)
     result = draw_info_card(narrow, info, get_config().visualization, identification)
     assert result.shape == narrow.shape
+
+
+# ---------------------------------------------------------------------------
+# La capa de informacion no puede caer sobre los rotulos del directo
+# ---------------------------------------------------------------------------
+def _overlaps(first: Tuple[int, int, int, int], second: Tuple[int, int, int, int]) -> bool:
+    """Dice si dos rectangulos (x, y, ancho, alto) se tocan.
+
+    Args:
+        first: Primer rectangulo.
+        second: Segundo rectangulo.
+
+    Returns:
+        True si se solapan en algun pixel.
+    """
+    ax, ay, aw, ah = first
+    bx, by, bw, bh = second
+    return ax < bx + bw and bx < ax + aw and ay < by + bh and by < ay + ah
+
+
+def test_the_info_card_avoids_the_stream_overlays(
+    info: FlightInfo,
+    visualization: VisualizationConfig,
+    identification: IdentificationConfig,
+) -> None:
+    """La ficha no se dibuja encima de los rotulos fijos de Flightradar24.
+
+    Es un fallo que no da ningun error y solo se ve mirando el video: la ficha
+    es translucida, asi que al caer sobre el rotulo del directo los dos textos
+    se mezclan y no se lee ninguno.
+
+    Args:
+        info: Datos del vuelo.
+        visualization: Configuracion de visualizacion.
+        identification: Configuracion de identificacion.
+    """
+    shape = (1080, 1920, 3)
+    size = card_size(info, visualization, identification)
+    x, y = anchor_origin(
+        visualization.card_anchor, shape, size, visualization.card_margin
+    )
+    card = (x, y, size[0], size[1])
+    for region in get_config().detection.overlay_regions:
+        assert not _overlaps(card, tuple(region)), (
+            f"La ficha {card} cae sobre el rotulo del directo {region}."
+        )
+
+
+def test_the_fps_avoids_the_stream_overlays(visualization: VisualizationConfig) -> None:
+    """El FPS tampoco se dibuja encima de los rotulos fijos del directo.
+
+    El FPS va incrustado en el video de entrega, asi que tiene que leerse.
+
+    Args:
+        visualization: Configuracion de visualizacion.
+    """
+    shape = (1080, 1920, 3)
+    # Un texto holgado: el real es "FPS:  30.0".
+    text_size = (160, 20)
+    x, baseline = _text_origin(
+        visualization.fps_position, shape, text_size, visualization.fps_margin
+    )
+    box = (x, baseline - text_size[1], text_size[0], text_size[1])
+    for region in get_config().detection.overlay_regions:
+        assert not _overlaps(box, tuple(region)), (
+            f"El FPS {box} cae sobre el rotulo del directo {region}."
+        )

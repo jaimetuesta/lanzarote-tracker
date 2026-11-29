@@ -1,17 +1,19 @@
-"""Deteccion, seguimiento, clasificacion y ficha sobre un clip grabado.
+"""Deteccion, seguimiento e identificacion sobre un clip grabado.
 
-Es el sistema propuesto completo, sin el bloque de seguridad: se detecta el
-avion cada K fotogramas, se sigue entre detecciones, se clasifica si se ve de
-frente o de espaldas, se deduce si llega o sale y se superpone la ficha con los
-datos fijos del vuelo. El FPS va incrustado en cada fotograma.
+Es el sistema propuesto completo menos la clasificacion frente/espaldas, que
+todavia no esta: se detecta el avion cada K fotogramas, se sigue entre
+detecciones, se cruza la marca de tiempo del clip con las fichas de vuelo
+registradas y se superpone la ficha con los datos fijos. El FPS va incrustado
+en cada fotograma.
 
-ESTADO: el tracker todavia no esta implementado. El script arranca y falla con
-un mensaje que dice exactamente que modulos faltan.
+Con `--save-video` escribe el clip anotado en `results/tracker/`, que es la
+forma del video de entrega.
 
 Uso::
 
-    python scripts/run_tracker.py data/clips/clip_20261120T173000Z.mp4
-    python scripts/run_tracker.py CLIP --detector classic --tracker lk --debug
+    python scripts/run_tracker.py data/clips/clip_20261128T121109Z.mp4
+    python scripts/run_tracker.py CLIP --save-video --no-window
+    python scripts/run_tracker.py CLIP --detector classic --tracker meanshift
 """
 
 from __future__ import annotations
@@ -19,47 +21,214 @@ from __future__ import annotations
 import argparse
 from dataclasses import replace
 from pathlib import Path
+from typing import Optional
 
+import cv2
+
+from lanzarote_tracker.capture.recorder import ClipMetadata, clip_time_utc, load_clip_metadata
+from lanzarote_tracker.classification.arrival_departure import FlightPhase
 from lanzarote_tracker.common.debug import DebugRecorder
+from lanzarote_tracker.common.fps import FpsMeter
+from lanzarote_tracker.common.io_utils import is_quit_key, open_video, video_properties
 from lanzarote_tracker.common.log import get_logger, setup_logging
 from lanzarote_tracker.config import AppConfig, get_config
 from lanzarote_tracker.detection.factory import create_detector
+from lanzarote_tracker.identification.flight_info import FlightInfo
+from lanzarote_tracker.identification.matcher import candidates_for, load_records
 from lanzarote_tracker.tracking.factory import create_tracker
 from lanzarote_tracker.tracking.manager import TrackingManager
+from lanzarote_tracker.visualization.hud import draw_hud
 
 _logger = get_logger(__name__)
 
+#: Color de la caja segun venga de una deteccion o del seguimiento, en BGR.
+#: Distinguirlas de un vistazo es lo que permite ver si el seguimiento aguanta.
+DETECTION_COLOR = (0, 255, 0)
+TRACKING_COLOR = (0, 200, 255)
 
-def run(config: AppConfig, clip_path: Path, save_video: bool) -> int:
-    """Ejecutara el sistema propuesto sobre un clip grabado.
+
+def find_flight(
+    metadata: Optional[ClipMetadata],
+    config: AppConfig,
+) -> Optional[FlightInfo]:
+    """Busca la ficha del vuelo que sale en el clip.
+
+    Se cruza la marca de tiempo UTC del clip con las fichas que el seguimiento
+    ADS-B registro MIENTRAS se grababa. Sin esas fichas no hay nada que cruzar:
+    los datos ADS-B son efimeros.
+
+    CUIDADO CON ESTA FICHA. Se elige por cercania en el tiempo y nada mas, y eso
+    falla a menudo: ADS-B registra el despegue o el aterrizaje, pero el avion se
+    ve rodando por la pista bastantes minutos antes de despegar o despues de
+    aterrizar. Medido sobre los 191 clips, dentro de una ventana de +-5 min hay
+    3,5 vuelos distintos de media y en el 67 % de los clips los hay de llegada
+    Y de salida a la vez. Por eso, cuando hay mas de un candidato, se avisa por
+    el log con cuales son: la ficha es la mejor conjetura, no un dato seguro.
+
+    Args:
+        metadata: Metadatos del clip, o None si no los tiene.
+        config: Configuracion de la aplicacion.
+
+    Returns:
+        La ficha del vuelo, o None si no se encuentra ninguna.
+    """
+    if metadata is None:
+        return None
+    records = load_records(config.paths)
+    if not records:
+        return None
+
+    moment = clip_time_utc(metadata, offset_seconds=metadata.duration_seconds / 2.0)
+    found = candidates_for(records, moment, FlightPhase.UNKNOWN, config.identification)
+    if not found:
+        _logger.info("Ninguna ficha de vuelo cuadra con la hora del clip.")
+        return None
+
+    best = found[0]
+    _logger.info(
+        "Vuelo identificado: %s (%s), a %.0f s del centro del clip.",
+        best.info.callsign or "sin indicativo",
+        best.info.movement,
+        best.seconds_apart,
+    )
+    others = [
+        f"{candidate.info.callsign or '?'} ({candidate.info.movement}, "
+        f"{candidate.seconds_apart:.0f} s)"
+        for candidate in found[1:]
+    ]
+    if others:
+        _logger.warning(
+            "La ficha es solo la mas cercana en el tiempo: habia %d vuelos mas "
+            "en la ventana (%s). Mientras no haya clasificacion por vision, "
+            "puede no ser el avion que se ve.",
+            len(others),
+            ", ".join(others),
+        )
+    return best.info
+
+
+def run(config: AppConfig, clip_path: Path, save_video: bool, show: bool) -> int:
+    """Ejecuta el sistema propuesto sobre un clip grabado.
 
     Args:
         config: Configuracion de la aplicacion.
         clip_path: Clip sobre el que trabajar.
         save_video: Si se guarda el video anotado en results/tracker/.
+        show: Si se muestra el video en una ventana.
 
     Returns:
-        0 si termina correctamente.
-
-    Raises:
-        NotImplementedError: Mientras el tracker no este implementado.
-        FileNotFoundError: Si el clip no existe.
+        0 si termina correctamente, 1 si el clip no existe o no se puede abrir.
     """
-    if not clip_path.is_file():
-        raise FileNotFoundError(
-            f"No existe el clip: {clip_path}. Grabalo con "
-            "`python scripts/record_clips.py`."
+    clip_path = Path(clip_path)
+    try:
+        capture = open_video(clip_path)
+    except (FileNotFoundError, RuntimeError) as error:
+        _logger.error("%s", error)
+        return 1
+
+    try:
+        metadata = load_clip_metadata(clip_path, config.capture)
+    except FileNotFoundError:
+        metadata = None
+        _logger.warning(
+            "El clip no tiene JSON de metadatos: sin la marca de tiempo UTC no "
+            "se puede identificar el vuelo. Se sigue sin ficha."
         )
-    raise NotImplementedError(
-        "El tracker todavia no esta implementado. Faltan: detection/classic.py, "
-        "tracking/optical_flow.py, tracking/manager.py, classification/bow.py, "
-        "identification/matcher.py y visualization/hud.py."
-    )
-    # Asi quedara el arranque del bucle una vez implementados esos modulos:
-    recorder = DebugRecorder("tracker", config.debug)
-    detector = create_detector(config.detection)
-    tracker = create_tracker(config.tracking)
+
+    info = find_flight(metadata, config)
+
+    try:
+        detector = create_detector(config.detection)
+        tracker = create_tracker(config.tracking)
+    except (ValueError, RuntimeError) as error:
+        capture.release()
+        _logger.error("%s", error)
+        return 1
+
     manager = TrackingManager(detector, tracker, config.tracking)
+    recorder = DebugRecorder("tracker", config.debug)
+    meter = FpsMeter(window=config.visualization.fps_window)
+
+    width, height, _, _ = video_properties(capture)
+    # Para escribir el video se usan los FPS EFECTIVOS del clip, no los que
+    # declara: son los que hacen que se reproduzca a la velocidad real.
+    fps = metadata.effective_fps if metadata is not None else config.capture.fallback_fps
+
+    writer: Optional[cv2.VideoWriter] = None
+    if save_video:
+        directory = Path(config.paths.results) / "tracker"
+        directory.mkdir(parents=True, exist_ok=True)
+        output = directory / f"{clip_path.stem}_anotado{config.capture.clip_extension}"
+        writer = cv2.VideoWriter(
+            str(output), cv2.VideoWriter_fourcc(*config.capture.fourcc), fps, (width, height)
+        )
+        if not writer.isOpened():
+            _logger.error("No se pudo crear el video de salida %s.", output)
+            capture.release()
+            return 1
+        _logger.info("Escribiendo el video anotado en %s", output)
+
+    window_name = f"{clip_path.name} - 'q' o ESC para salir"
+    if show:
+        cv2.namedWindow(window_name, cv2.WINDOW_NORMAL)
+        cv2.resizeWindow(window_name, 1280, 720)
+
+    detections = 0
+    tracked = 0
+    lost = 0
+    try:
+        while True:
+            ok, frame = capture.read()
+            if not ok:
+                break
+
+            state = manager.update(frame, recorder=recorder)
+            if state.bbox is None:
+                lost += 1
+                label = ""
+            elif state.from_detection:
+                detections += 1
+                label = f"avion ({state.confidence:.2f})" if state.confidence else "avion"
+            else:
+                tracked += 1
+                label = "avion (seguimiento)"
+
+            annotated = draw_hud(
+                frame,
+                fps=meter.tick(),
+                bbox=state.bbox,
+                label=label,
+                info=info,
+                visualization=config.visualization,
+                identification=config.identification,
+                box_color=DETECTION_COLOR if state.from_detection else TRACKING_COLOR,
+            )
+
+            if writer is not None:
+                writer.write(annotated)
+            if show:
+                cv2.imshow(window_name, annotated)
+                if is_quit_key(cv2.waitKey(1) & 0xFF, config.camera.quit_keys):
+                    break
+    except KeyboardInterrupt:
+        _logger.info("Interrumpido por el usuario.")
+    finally:
+        capture.release()
+        if writer is not None:
+            writer.release()
+        cv2.destroyAllWindows()
+
+    recorder.save_all()
+    processed = detections + tracked + lost
+    if processed:
+        _logger.info(
+            "%d fotogramas: %d%% deteccion, %d%% seguimiento, %d%% sin avion.",
+            processed,
+            round(100 * detections / processed),
+            round(100 * tracked / processed),
+            round(100 * lost / processed),
+        )
+    return 0
 
 
 def main() -> int:
@@ -70,13 +239,13 @@ def main() -> int:
     """
     parser = argparse.ArgumentParser(
         description=(
-            "Ejecuta deteccion, seguimiento, clasificacion e identificacion "
-            "sobre un clip grabado, con la ficha y el FPS superpuestos."
+            "Ejecuta deteccion, seguimiento e identificacion sobre un clip "
+            "grabado, con la ficha y el FPS superpuestos."
         ),
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
         epilog=(
-            "Los backends 'coco' y 'cnn' estan desactivados: su uso de deep "
-            "learning esta pendiente de aprobacion del profesor."
+            "La clasificacion frente/espaldas todavia no esta, asi que la ficha "
+            "no dice si llega o sale por vision: ese dato viene de ADS-B."
         ),
     )
     config = get_config()
@@ -105,6 +274,11 @@ def main() -> int:
         help="Guarda el video anotado en results/tracker/.",
     )
     parser.add_argument(
+        "--no-window",
+        action="store_true",
+        help="No abrir ventana. Util junto a --save-video.",
+    )
+    parser.add_argument(
         "--debug",
         action="store_true",
         help="Guarda la secuencia de transformacion en results/tracker/.",
@@ -120,12 +294,7 @@ def main() -> int:
         ),
         debug=replace(config.debug, enabled=args.debug),
     )
-
-    try:
-        return run(config, args.clip, args.save_video)
-    except (NotImplementedError, FileNotFoundError, ValueError) as error:
-        _logger.error("%s", error)
-        return 1
+    return run(config, args.clip, args.save_video, show=not args.no_window)
 
 
 if __name__ == "__main__":

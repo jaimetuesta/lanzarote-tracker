@@ -76,23 +76,28 @@ def _text_origin(
     position: str,
     frame_shape: Tuple[int, ...],
     text_size: Tuple[int, int],
-    margin: int,
+    margin: Tuple[int, int],
 ) -> Tuple[int, int]:
     """Calcula la esquina inferior izquierda del texto segun la posicion pedida.
+
+    El margen va por separado en x y en y porque los rotulos fijos del directo
+    obligan a apartarse mas de un borde que del otro (ver
+    `VisualizationConfig.fps_margin`).
 
     Args:
         position: "top-left", "top-right", "bottom-left" o "bottom-right".
         frame_shape: Forma del fotograma, tal cual la da `image.shape`.
         text_size: Tamano del texto (ancho, alto) devuelto por `cv2.getTextSize`.
-        margin: Margen en pixeles respecto al borde.
+        margin: Margen (x, y) en pixeles respecto al borde.
 
     Returns:
         El punto (x, y) que espera `cv2.putText`.
     """
     height, width = frame_shape[0], frame_shape[1]
     text_width, text_height = text_size
-    x = margin if position.endswith("left") else width - text_width - margin
-    y = text_height + margin if position.startswith("top") else height - margin
+    margin_x, margin_y = margin
+    x = margin_x if position.endswith("left") else width - text_width - margin_x
+    y = text_height + margin_y if position.startswith("top") else height - margin_y
     return x, y
 
 
@@ -123,7 +128,7 @@ def draw_fps(
         text, cv2.FONT_HERSHEY_SIMPLEX, config.font_scale, config.font_thickness
     )
     origin = _text_origin(
-        config.fps_position, annotated.shape, (text_width, text_height), config.card_margin
+        config.fps_position, annotated.shape, (text_width, text_height), config.fps_margin
     )
     # Contorno oscuro debajo para que el texto se lea sobre cualquier fondo.
     cv2.putText(

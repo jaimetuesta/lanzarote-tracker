@@ -73,7 +73,9 @@ def draw_hud(
     if bbox is not None:
         annotated = draw_box(annotated, bbox, label, visualization, color=box_color)
     if info is not None:
-        annotated = draw_info_card(annotated, info, visualization, identification)
+        annotated = draw_info_card(
+            annotated, info, visualization, identification, anchor=visualization.card_anchor
+        )
     if visualization.draw_fps:
         annotated = draw_fps(annotated, fps, visualization)
 
