@@ -821,30 +821,43 @@ class LiveConfig:
     reconnect_backoff_seconds: float = 2.0
     #: Tope de esa espera, para no acabar esperando minutos.
     max_backoff_seconds: float = 30.0
-    #: Fotogramas que el hilo lector guarda esperando a ser procesados.
+    # --- Colchon de reproduccion ---------------------------------------------
+    #: Segundos que se va POR DETRAS del ultimo fotograma recibido.
     #:
-    #: POR QUE HAY COLA Y NO SOLO EL ULTIMO, MEDIDO EL 29/11/2026. YouTube no
-    #: entrega el directo de forma continua: lo manda a RAFAGAS. Medido sobre
-    #: 60 s, el 99 % de las lecturas vuelven en menos de 5 ms --se esta
-    #: vaciando un segmento ya descargado-- y 13 lecturas tardan mas de 100 ms
-    #: y entre ellas suman 52 de los 60 segundos. Es decir: llegan unos 300
-    #: fotogramas de golpe y despues no hay NADA durante unos 4,6 s.
+    #: POR QUE SE RETRASA A PROPOSITO, MEDIDO EL 29/11/2026. YouTube no entrega
+    #: el directo de forma continua, sino a RAFAGAS: el 99 % de las lecturas
+    #: vuelven en menos de 5 ms --se esta vaciando un segmento ya descargado--
+    #: y trece de ellas, en un minuto, tardan mas de 100 ms y suman 52 de los
+    #: 60 segundos. Llegan unos 300 fotogramas de golpe y luego no hay nada
+    #: durante unos 4,6 s.
     #:
-    #: Quedandose solo con el ultimo, entre dos fotogramas procesados pasaban
-    #: unos 300 del directo, o sea cinco segundos de vuelo. Lucas-Kanade esta
-    #: hecho para desplazamientos pequenos entre fotogramas CONSECUTIVOS, asi
-    #: que con saltos asi no sigue nada: que el log dijera "86 % seguimiento"
-    #: no significaba que la caja fuera buena, solo que devolvia una.
+    #: Enseñando los fotogramas segun llegan, eso se ve como lo que es: un
+    #: tiron de camara lenta y despues un salto. Guardando unos segundos y
+    #: reproduciendo con ese retraso, los huecos entre rafagas se rellenan con
+    #: lo que ya hay guardado y la imagen va seguida. Es lo que hace cualquier
+    #: reproductor de video por internet, y por eso todos van con retraso.
     #:
-    #: Con cola, el bucle procesa los fotogramas SEGUIDOS de cada rafaga, que
-    #: es para lo que el seguimiento esta hecho, y cada episodio reune del
-    #: orden de tres veces mas votos. Lo que se paga es ir unos segundos por
-    #: detras, que en un sistema que clasifica e identifica --no que
-    #: reacciona-- es barato.
+    #: SEIS Y NO CUATRO, medido el 29/11/2026: el hueco mas largo entre
+    #: rafagas fue de 4,6 s, y con 4 s de colchon una pasada se quedo seca
+    #: --cayo a 0,6 s y el video dio un salto de 5,6 s--. Seis cubre el peor
+    #: caso medido con margen.
     #:
-    #: 30 fotogramas son medio segundo de directo y unos 83 MB a 720p. Subirlo
-    #: da mas continuidad y mas retraso, y cuesta memoria en proporcion.
-    queue_frames: int = 30
+    #: Cuesta memoria en proporcion: `(display_delay_seconds + 1) * buffer_fps`
+    #: fotogramas, que a 720p son 2,8 MB cada uno. Con 6 s y 12 fps son unos
+    #: 230 MB.
+    display_delay_seconds: float = 6.0
+    #: Fotogramas por segundo que se guardan del directo. El resto se descarta
+    #: SIN descomprimir --con `grab()` en vez de `read()`--, asi que ademas de
+    #: memoria ahorra CPU del hilo lector.
+    #:
+    #: No tiene sentido guardar mas de los que se pueden procesar: medido, el
+    #: sistema entero va a unos 11 por segundo con todo encendido.
+    buffer_fps: float = 12.0
+    #: Segundos de tiempo DEL STREAM que pueden faltar entre dos fotogramas
+    #: guardados antes de dar por rota la continuidad y volver a sincronizar.
+    #: Pasa al reconectar y al arrancar.
+    resync_gap_seconds: float = 2.0
+
     #: Segundos que el bucle principal espera a que entre un fotograma nuevo.
     #:
     #: SE ESPERA, NO SE SONDEA. La primera version daba vueltas con

@@ -373,7 +373,7 @@ Resuelve tres cosas que en diferido no existen:
 
 | Problema | Cómo se resuelve |
 |---|---|
-| El detector no sigue el ritmo del directo | Un hilo lee sin parar y guarda una **cola** de fotogramas; el bucle procesa los **seguidos** de cada ráfaga. YouTube entrega el directo a ráfagas: ~300 fotogramas de golpe y luego 4,6 s sin nada. Quedarse solo con el último dejaba saltos de cinco segundos entre fotogramas, que el flujo óptico no puede seguir. |
+| El detector no sigue el ritmo del directo, y el directo llega a ráfagas | Un hilo lee sin parar y guarda unos segundos; el bucle los sirve **cuando les toca**, con 6 s de retraso, usando el tiempo de stream de cada fotograma. YouTube manda ~300 fotogramas de golpe y luego hasta 4,6 s sin nada: enseñándolos según llegan se ve un tirón y un salto. Con retraso va seguido, como cualquier reproductor de vídeo. |
 | No hay final del que agregar los votos | El directo se parte en **episodios**: empiezan cuando aparece un avión y acaban cuando deja de verse 45 fotogramas. Al cerrarse se reinician los votos. Un episodio es el equivalente en vivo de un clip, así que la regla de decisión es la misma que se mide en el informe. |
 | Qué vuelo es el que se ve | Aquí **no hace falta cruzar horas**: ADS-B dice qué aviones operan *ahora*. Se elige la ficha compatible con lo que ha visto la cámara y, si ninguna lo es, **no se muestra ficha** en vez de enseñar una que la contradiga. |
 

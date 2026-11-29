@@ -48,19 +48,23 @@ en `config.LiveConfig`, porque la regla de no repartir valores mágicos manda ig
 decisiones salen de haberlo ejecutado contra el directo y mirar el vídeo**, no de
 suponer:
 
-- **El hilo lector guarda una COLA, no solo el último fotograma** (medido el
-  29/11/2026). Hace falta un hilo porque el detector tarda más que los 16 ms entre
-  fotogramas y leer en el bucle de proceso acumularía buffer. Pero quedarse solo con el
-  último era un error: **YouTube entrega el directo a ráfagas**. Sobre 60 s, el 99 % de
-  las lecturas vuelven en menos de 5 ms y trece tardan más de 100 ms sumando **52 de los
-  60 segundos** — llegan unos 300 fotogramas de golpe y luego nada durante ~4,6 s. Con
-  solo el último, entre dos fotogramas procesados pasaban 300 del directo, o sea cinco
-  segundos de vuelo, y **Lucas-Kanade no puede seguir un salto así**: que el log dijera
-  «86 % seguimiento» no significaba que la caja fuera buena, solo que devolvía una.
-  Con cola (`live.queue_frames`, 30 ≈ medio segundo y 83 MB a 720p) se recorren los
-  fotogramas **seguidos** de cada ráfaga. Medido: de 421 a **1.246 fotogramas** en 150 s,
-  y de 10-12 a **126 votos** por decisión. Se paga ir medio segundo por detrás, acotado
-  porque la cola tiene tope.
+- **El directo se reproduce CON RETRASO, como cualquier reproductor de vídeo**
+  (29/11/2026). Es lo que arregla que se viera a tirones. **YouTube entrega el directo a
+  ráfagas**: sobre 60 s, el 99 % de las lecturas vuelven en menos de 5 ms y trece tardan
+  más de 100 ms sumando **52 de los 60 segundos** — llegan unos 300 fotogramas de golpe
+  y luego nada durante hasta 4,6 s. Enseñándolos según llegan se ve lo que es: un tirón
+  de cámara lenta y después un salto.
+  El lector guarda `live.display_delay_seconds` (6 s) y sirve cada fotograma **cuando le
+  toca**, no cuando llega. Para saber cuándo le toca se usa `cv2.CAP_PROP_POS_MSEC`, que
+  da el segundo del stream al que pertenece: por eso funciona aunque lleguen a ráfagas.
+  Los sobrantes se descartan **sin descomprimir** (`grab()` en vez de `read()`), lo que
+  además ahorra CPU del lector. Cuesta `(retraso + 1) × buffer_fps` fotogramas en
+  memoria: con 6 s y 12 fps, unos **230 MB** a 720p.
+  Dos cosas que hubo que aprender midiendo: el colchón se llena y **tira por la
+  izquierda justo los fotogramas que tocaba servir**, así que hay que contar los
+  desalojos y resincronizar el cabezal (sin eso, 16 fotogramas procesados en 120 s); y
+  con 4 s de colchón una pasada se quedó seca, porque el peor hueco medido es de 4,6 s.
+  Resultado: **1.022 fotogramas en 120 s**, colchón estable en 4 s y ningún salto.
 - **El directo se pide a 720p, los clips se siguen grabando a 1080p.** Decodificar
   1080p60 cuesta 9,5 ms por fotograma y el hilo lector se comía el 57 % de un núcleo sin
   parar; con la CPU así, **todas** las etapas iban tres veces más lentas (125 ms por

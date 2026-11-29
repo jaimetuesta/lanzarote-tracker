@@ -176,6 +176,11 @@ def run(
         config.tracking.backend,
         "con clasificador" if pipeline.classifier is not None else "sin clasificador",
     )
+    _logger.info(
+        "Llenando %.0f s de colchon antes de empezar: el directo llega a "
+        "rafagas y sin colchon se veria a tirones.",
+        config.live.display_delay_seconds,
+    )
     grabber.start()
     pipeline.start_identification()
 
@@ -183,6 +188,7 @@ def run(
     started = time.monotonic()
     next_write = started
     written_frames = 0
+    playing = False
     last_status = started
     last_stale_warning = 0.0
     code = 0
@@ -199,9 +205,10 @@ def run(
 
             # Se ESPERA al aviso del hilo lector en vez de sondear: sondear
             # con `sleep` cuesta unos 15 ms por vuelta en Windows, y eso se
-            # comia mas tiempo que todo el procesamiento junto. Y se coge el
-            # fotograma mas ANTIGUO pendiente, para recorrer seguidos los de
-            # cada rafaga: ver `FrameGrabber`.
+            # comia mas tiempo que todo el procesamiento junto. El lector
+            # entrega cada fotograma CUANDO LE TOCA, unos segundos por detras
+            # del directo, para que las rafagas no se vean a tirones: ver
+            # `FrameGrabber`.
             latest = grabber.next_frame(timeout=config.live.frame_wait_seconds)
             if latest is None:
                 moment = time.monotonic()
@@ -214,8 +221,14 @@ def run(
                     )
                 continue
 
-            index, frame = latest
-            result = pipeline.process(frame, index)
+            if not playing:
+                playing = True
+                _logger.info(
+                    "Reproduciendo con %.0f s de retraso sobre el directo.",
+                    config.live.display_delay_seconds,
+                )
+            frame = latest.image
+            result = pipeline.process(frame, latest.index)
             fps = meter.tick()
 
             annotated = draw_hud(
@@ -249,7 +262,12 @@ def run(
             moment = time.monotonic()
             if moment - last_status >= config.live.status_every_seconds:
                 last_status = moment
-                _logger.info("%s %.1f FPS de proceso.", pipeline.summary(), fps)
+                _logger.info(
+                    "%s %.1f FPS de proceso, %.1f s de colchon.",
+                    pipeline.summary(),
+                    fps,
+                    grabber.buffered_seconds,
+                )
     except KeyboardInterrupt:
         _logger.info("Directo detenido por el usuario.")
     finally:

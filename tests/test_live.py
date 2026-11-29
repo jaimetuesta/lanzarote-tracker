@@ -296,111 +296,254 @@ def test_the_card_comes_back_after_the_situation_changes(
 
 
 # ---------------------------------------------------------------------------
-# Lectura del stream
+# Lectura del stream y colchon de reproduccion
 # ---------------------------------------------------------------------------
+@pytest.fixture()
+def buffered_config(live_config: LiveConfig) -> LiveConfig:
+    """Colchon corto, para no escribir bucles largos.
+
+    Args:
+        live_config: Configuracion del directo.
+
+    Returns:
+        La configuracion con un segundo de colchon y 10 fotogramas guardados
+        por segundo de stream.
+    """
+    return replace(live_config, display_delay_seconds=1.0, buffer_fps=10.0)
+
+
 class FakeCapture:
-    """Captura de mentira que entrega unos fotogramas y luego falla.
+    """Captura de mentira de un stream a 60 fps que luego falla.
 
     Attributes:
+        grabs: Veces que se ha avanzado un fotograma.
+        retrieves: Veces que se ha DESCOMPRIMIDO un fotograma. Es el recuento
+            que importa: lo que no se guarda no deberia descomprimirse.
         released: True si se cerro.
     """
 
-    def __init__(self, frames: int, fail_after: Optional[int] = None) -> None:
+    def __init__(
+        self,
+        frames: int = 600,
+        fps: float = 60.0,
+        fail_after: Optional[int] = None,
+        start: float = 0.0,
+    ) -> None:
         """Prepara la captura.
 
         Args:
             frames: Fotogramas que entrega antes de fallar.
-            fail_after: Lecturas tras las que empieza a fallar. None para que
+            fps: Fotogramas por segundo del stream simulado.
+            fail_after: Avances tras los que empieza a fallar. None para que
                 falle cuando se acaben los fotogramas.
+            start: Segundo del stream en el que empieza.
         """
-        self.frames = frames
+        self.fps = fps
         self.fail_after = frames if fail_after is None else fail_after
-        self.reads = 0
+        self.grabs = 0
+        self.retrieves = 0
         self.released = False
+        self._start = start
+        self._stream = start
 
-    def read(self) -> Tuple[bool, Optional[np.ndarray]]:
-        """Entrega el siguiente fotograma.
+    def grab(self) -> bool:
+        """Avanza un fotograma sin descomprimirlo.
 
         Returns:
-            El par (ok, fotograma), como `cv2.VideoCapture.read`.
+            True si habia fotograma.
         """
-        self.reads += 1
-        if self.reads > self.fail_after:
+        self.grabs += 1
+        if self.grabs > self.fail_after:
+            return False
+        self._stream = self._start + self.grabs / self.fps
+        return True
+
+    def retrieve(self):
+        """Descomprime el fotograma al que se ha avanzado.
+
+        Returns:
+            El par (ok, fotograma).
+        """
+        self.retrieves += 1
+        return True, np.full((8, 8, 3), self.grabs % 251, dtype=np.uint8)
+
+    def read(self):
+        """Avanza y descomprime, como `cv2.VideoCapture.read`.
+
+        Returns:
+            El par (ok, fotograma).
+        """
+        if not self.grab():
             return False, None
-        return True, np.full((8, 8, 3), self.reads, dtype=np.uint8)
+        return self.retrieve()
+
+    def get(self, prop: int) -> float:
+        """Devuelve la propiedad pedida.
+
+        Args:
+            prop: Constante de OpenCV.
+
+        Returns:
+            El segundo del stream en milisegundos, o 0 para lo demas.
+        """
+        if prop == cv2.CAP_PROP_POS_MSEC:
+            return self._stream * 1000.0
+        return 0.0
 
     def release(self) -> None:
         """Cierra la captura."""
         self.released = True
 
 
-def test_the_frames_of_a_burst_are_processed_in_order(
-    live_config: LiveConfig,
-) -> None:
-    """Se recorren los fotogramas SEGUIDOS, no solo el ultimo.
-
-    Es lo que necesita el flujo optico: entre dos fotogramas procesados tiene
-    que haber un desplazamiento pequeno. Quedandose con el ultimo de cada
-    rafaga, el salto era de unos 300 fotogramas del directo.
+def _fill(grabber: FrameGrabber, veces: int) -> None:
+    """Hace leer al lector unas cuantas veces.
 
     Args:
-        live_config: Configuracion del directo.
+        grabber: Lector.
+        veces: Cuantas lecturas.
     """
-    capture = FakeCapture(frames=10)
-    grabber = FrameGrabber(lambda: capture, live_config, sleep=lambda _: None)
-
-    for _ in range(3):
-        assert grabber.pump()
-
-    entregados = [grabber.next_frame() for _ in range(3)]
-
-    assert [item[0] for item in entregados] == [1, 2, 3]
-    assert [int(item[1][0, 0, 0]) for item in entregados] == [1, 2, 3]
-    assert grabber.dropped == 0
-
-
-def test_the_queue_has_a_limit_so_the_lag_does_not_grow(
-    live_config: LiveConfig,
-) -> None:
-    """Lo que no cabe se tira: asi el retraso esta acotado.
-
-    Args:
-        live_config: Configuracion del directo.
-    """
-    config = replace(live_config, queue_frames=4)
-    capture = FakeCapture(frames=20)
-    grabber = FrameGrabber(lambda: capture, config, sleep=lambda _: None)
-
-    for _ in range(10):
+    for _ in range(veces):
         grabber.pump()
 
-    assert grabber.pending == 4
-    # Se entrega el mas antiguo de los que quedan, no el primero que entro.
-    assert grabber.next_frame()[0] == 7
-    assert grabber.produced == 10
 
-
-def test_an_empty_queue_gives_nothing_instead_of_repeating(
-    live_config: LiveConfig,
+def test_only_the_frames_that_fit_the_buffer_rate_are_decoded(
+    buffered_config: LiveConfig,
 ) -> None:
-    """Vaciada la cola, `next_frame` devuelve None en vez de repetir.
+    """De un stream a 60 fps se guardan 10, y el resto ni se descomprime.
+
+    Descomprimir cuesta 6,9 ms por fotograma a 1080p60, que es el 57 % de un
+    nucleo gastado en imagenes que se iban a tirar. Con `grab()` no se paga.
 
     Args:
-        live_config: Configuracion del directo.
+        buffered_config: Configuracion con colchon corto.
     """
-    capture = FakeCapture(frames=10)
-    grabber = FrameGrabber(lambda: capture, live_config, sleep=lambda _: None)
+    capture = FakeCapture()
+    grabber = FrameGrabber(lambda: capture, buffered_config, sleep=lambda _: None)
+
+    _fill(grabber, 120)  # dos segundos de stream a 60 fps
+
+    assert grabber.produced == 120
+    # 10 por segundo de stream, dos segundos: una veintena.
+    assert 18 <= capture.retrieves <= 22
+    assert capture.grabs == 120
+
+
+def test_nothing_is_served_until_there_is_a_cushion(
+    buffered_config: LiveConfig,
+) -> None:
+    """Mientras no hay colchon no se enseña nada.
+
+    Es la espera del principio, la misma que hace cualquier reproductor de
+    video antes de arrancar.
+
+    Args:
+        buffered_config: Configuracion con colchon corto.
+    """
+    capture = FakeCapture()
+    grabber = FrameGrabber(lambda: capture, buffered_config, sleep=lambda _: None)
+
+    _fill(grabber, 30)  # medio segundo de stream, menos del segundo pedido
+    assert grabber.next_frame(now=0.0) is None
+
+    _fill(grabber, 60)  # ya hay mas de un segundo
+    assert grabber.next_frame(now=0.0) is not None
+
+
+def test_the_frames_are_served_following_the_clock(
+    buffered_config: LiveConfig,
+) -> None:
+    """Cada fotograma sale cuando le toca, no en cuanto llega.
+
+    Es lo que convierte una rafaga de 300 fotogramas en video que va a su
+    velocidad en vez de un tiron seguido de un salto.
+
+    Args:
+        buffered_config: Configuracion con colchon corto.
+    """
+    capture = FakeCapture()
+    grabber = FrameGrabber(lambda: capture, buffered_config, sleep=lambda _: None)
+    _fill(grabber, 180)  # tres segundos de stream de golpe
+
+    primero = grabber.next_frame(now=100.0)
+    assert primero is not None
+    # Sin avanzar el reloj no toca ninguno mas.
+    assert grabber.next_frame(now=100.0) is None
+    # Medio segundo despues toca uno medio segundo mas adelante del stream.
+    siguiente = grabber.next_frame(now=100.5)
+    assert siguiente is not None
+    assert siguiente.stream_seconds - primero.stream_seconds == pytest.approx(0.5, abs=0.15)
+
+
+def test_a_burst_does_not_run_the_video_fast(buffered_config: LiveConfig) -> None:
+    """Tres segundos de stream tardan tres segundos en salir.
+
+    Args:
+        buffered_config: Configuracion con colchon corto.
+    """
+    capture = FakeCapture()
+    grabber = FrameGrabber(lambda: capture, buffered_config, sleep=lambda _: None)
+    _fill(grabber, 240)
+
+    servidos = []
+    reloj = 100.0
+    while reloj < 102.0:
+        frame = grabber.next_frame(now=reloj)
+        if frame is not None:
+            servidos.append(frame)
+        reloj += 0.05
+
+    assert servidos
+    recorrido = servidos[-1].stream_seconds - servidos[0].stream_seconds
+    assert recorrido == pytest.approx(2.0, abs=0.3)
+
+
+def test_emptying_the_buffer_waits_for_a_new_cushion(
+    buffered_config: LiveConfig,
+) -> None:
+    """Si se vacia, se vuelve a coger colchon en vez de ir a tirones.
+
+    Args:
+        buffered_config: Configuracion con colchon corto.
+    """
+    capture = FakeCapture()
+    grabber = FrameGrabber(lambda: capture, buffered_config, sleep=lambda _: None)
+    _fill(grabber, 90)
+
+    # Se arranca y luego se adelanta el reloj: el colchon se vacia de golpe.
+    assert grabber.next_frame(now=500.0) is not None
+    assert grabber.next_frame(now=505.0) is not None
+    assert grabber.pending == 0
+    # Y con poco guardado todavia no se sirve.
+    _fill(grabber, 12)
+    assert grabber.next_frame(now=501.0) is None
+
+
+def test_a_jump_in_the_stream_resyncs(buffered_config: LiveConfig) -> None:
+    """Un salto grande de tiempo no se cuela como si fuera continuo.
+
+    Pasa al reconectar: el stream vuelve a empezar en otro punto.
+
+    Args:
+        buffered_config: Configuracion con colchon corto.
+    """
+    capture = FakeCapture()
+    grabber = FrameGrabber(lambda: capture, buffered_config, sleep=lambda _: None)
+    _fill(grabber, 90)
+    assert grabber.pending > 1
+
+    capture._start = 1000.0  # el stream salta hacia delante
     grabber.pump()
 
-    assert grabber.next_frame() is not None
-    assert grabber.next_frame() is None
+    # Lo de antes del salto se tira: era otra linea de tiempo.
+    assert grabber.pending == 1
+    assert grabber.next_frame(now=0.0) is None
 
 
-def test_a_broken_stream_is_reopened(live_config: LiveConfig) -> None:
+def test_a_broken_stream_is_reopened(buffered_config: LiveConfig) -> None:
     """Cuando la lectura falla se abre una captura nueva.
 
     Args:
-        live_config: Configuracion del directo.
+        buffered_config: Configuracion con colchon corto.
     """
     opened: List[FakeCapture] = []
 
@@ -410,7 +553,7 @@ def test_a_broken_stream_is_reopened(live_config: LiveConfig) -> None:
         opened.append(capture)
         return capture
 
-    grabber = FrameGrabber(factory, live_config, sleep=lambda _: None)
+    grabber = FrameGrabber(factory, buffered_config, sleep=lambda _: None)
     assert grabber.pump()
     assert not grabber.pump()
 
@@ -419,11 +562,13 @@ def test_a_broken_stream_is_reopened(live_config: LiveConfig) -> None:
     assert not grabber.failed
 
 
-def test_giving_up_is_reported_instead_of_looping(live_config: LiveConfig) -> None:
+def test_giving_up_is_reported_instead_of_looping(
+    buffered_config: LiveConfig,
+) -> None:
     """Si no hay forma de abrir el stream, se deja de intentar.
 
     Args:
-        live_config: Configuracion del directo.
+        buffered_config: Configuracion con colchon corto.
     """
     attempts: List[int] = []
 
@@ -432,32 +577,40 @@ def test_giving_up_is_reported_instead_of_looping(live_config: LiveConfig) -> No
         attempts.append(1)
         raise RuntimeError("no hay directo")
 
-    grabber = FrameGrabber(factory, live_config, sleep=lambda _: None)
+    grabber = FrameGrabber(factory, buffered_config, sleep=lambda _: None)
 
     assert not grabber.pump()
     assert grabber.failed
-    assert len(attempts) == live_config.reconnect_attempts
+    assert len(attempts) == buffered_config.reconnect_attempts
 
 
-def test_a_silent_stream_is_detected(live_config: LiveConfig) -> None:
+def test_a_silent_stream_is_detected(buffered_config: LiveConfig) -> None:
     """Pasado el plazo sin fotogramas, el lector se da por atascado.
 
     Args:
-        live_config: Configuracion del directo.
+        buffered_config: Configuracion con colchon corto.
     """
     moment = [0.0]
-    capture = FakeCapture(frames=10)
+    capture = FakeCapture()
     grabber = FrameGrabber(
         lambda: capture,
-        live_config,
+        buffered_config,
         clock=lambda: moment[0],
         sleep=lambda _: None,
     )
     grabber.pump()
 
     assert not grabber.is_stale()
-    moment[0] = live_config.stale_after_seconds + 1.0
+    moment[0] = buffered_config.stale_after_seconds + 1.0
     assert grabber.is_stale()
+
+
+def test_a_buffer_rate_of_zero_is_reported(buffered_config: LiveConfig) -> None:
+    """Sin fotogramas por segundo no se podria guardar nada."""
+    with pytest.raises(ValueError, match="buffer_fps"):
+        FrameGrabber(
+            lambda: FakeCapture(), replace(buffered_config, buffer_fps=0.0)
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -1210,23 +1363,22 @@ def test_a_frame_that_arrives_at_the_same_instant_decides_nothing(
     assert gate.update(frames[1], boxes[1], 1.0) is None
 
 
-def test_waiting_for_a_frame_returns_as_soon_as_it_arrives(
-    live_config: LiveConfig,
+def test_waiting_for_a_frame_returns_as_soon_as_it_is_due(
+    buffered_config: LiveConfig,
 ) -> None:
-    """Esperar al aviso del lector no cuesta el plazo entero.
+    """Con colchon hecho, la espera vuelve enseguida.
 
     Sondear con `sleep` costaba unos 15 ms por vuelta en Windows, mas que todo
-    el procesamiento junto. Aqui se comprueba que, con fotograma disponible,
-    la espera vuelve enseguida.
+    el procesamiento junto.
 
     Args:
-        live_config: Configuracion del directo.
+        buffered_config: Configuracion con colchon corto.
     """
     import time as clock
 
-    capture = FakeCapture(frames=10)
-    grabber = FrameGrabber(lambda: capture, live_config, sleep=lambda _: None)
-    grabber.pump()
+    capture = FakeCapture()
+    grabber = FrameGrabber(lambda: capture, buffered_config, sleep=lambda _: None)
+    _fill(grabber, 120)
 
     start = clock.monotonic()
     latest = grabber.next_frame(timeout=5.0)
@@ -1236,18 +1388,18 @@ def test_waiting_for_a_frame_returns_as_soon_as_it_arrives(
 
 
 def test_waiting_without_a_frame_gives_up_after_the_timeout(
-    live_config: LiveConfig,
+    buffered_config: LiveConfig,
 ) -> None:
     """Sin fotograma, la espera acaba en el plazo y el bucle puede comprobar
     si el stream se ha cortado.
 
     Args:
-        live_config: Configuracion del directo.
+        buffered_config: Configuracion con colchon corto.
     """
     import time as clock
 
-    capture = FakeCapture(frames=10)
-    grabber = FrameGrabber(lambda: capture, live_config, sleep=lambda _: None)
+    capture = FakeCapture(frames=0)
+    grabber = FrameGrabber(lambda: capture, buffered_config, sleep=lambda _: None)
 
     start = clock.monotonic()
     assert grabber.next_frame(timeout=0.2) is None

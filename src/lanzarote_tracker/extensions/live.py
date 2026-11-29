@@ -651,31 +651,49 @@ class FlightBoard:
 # ---------------------------------------------------------------------------
 # Lectura del stream
 # ---------------------------------------------------------------------------
+@dataclass(frozen=True)
+class BufferedFrame:
+    """Un fotograma guardado, con el momento del stream al que corresponde.
+
+    Attributes:
+        index: Numero de fotograma leido del directo.
+        image: El fotograma.
+        stream_seconds: Segundo del stream al que pertenece, de
+            `cv2.CAP_PROP_POS_MSEC`. Es lo que permite reproducir a la
+            velocidad real aunque lleguen a rafagas.
+    """
+
+    index: int
+    image: Image
+    stream_seconds: float
+
+
 class FrameGrabber:
-    """Lee el stream en un hilo y se queda solo con el ultimo fotograma.
+    """Lee el directo en un hilo y lo sirve con unos segundos de retraso.
 
     POR QUE HACE FALTA UN HILO. El detector tarda mas que los 16 ms que separan
     dos fotogramas del directo. Si se leyera en el mismo bucle que se procesa,
     la captura iria acumulando un bufer y la imagen se quedaria cada vez mas
     atras: a los cinco minutos se estaria viendo un avion que ya no esta.
 
-    POR QUE GUARDA UNA COLA Y NO SOLO EL ULTIMO. Porque YouTube no entrega el
-    directo de forma continua, sino a RAFAGAS: medido sobre 60 s, el 99 % de
-    las lecturas vuelven en menos de 5 ms y trece de ellas tardan mas de 100 ms
-    y suman 52 de los 60 segundos. Llegan unos 300 fotogramas de golpe y luego
-    no hay nada durante unos 4,6 s.
+    POR QUE SE RETRASA A PROPOSITO, Y ESTE ES EL PUNTO. YouTube no entrega el
+    directo de forma continua, sino a RAFAGAS. Medido sobre 60 s: el 99 % de
+    las lecturas vuelven en menos de 5 ms --se esta vaciando un segmento ya
+    descargado-- y trece tardan mas de 100 ms y suman 52 de esos 60 segundos.
+    Llegan unos 300 fotogramas de golpe y despues no hay nada durante unos
+    4,6 s.
 
-    Con solo el ultimo, entre dos fotogramas procesados pasaban unos 300 del
-    directo, cinco segundos de vuelo, y Lucas-Kanade --hecho para
-    desplazamientos pequenos entre fotogramas CONSECUTIVOS-- no podia seguir
-    nada. Con la cola se procesan los fotogramas seguidos de cada rafaga, que
-    es como el seguimiento funciona de verdad, a cambio de ir unos segundos por
-    detras. La cola tiene tope (`config.queue_frames`), asi que el retraso esta
-    acotado y los fotogramas que no caben se tiran; cuantos se tiran se cuenta,
-    porque es la medida de cuanto material se esta dejando pasar.
+    Enseñandolos segun llegan se ve lo que es: un tiron a camara lenta y luego
+    un salto. Guardando unos segundos y sirviendolos con ese retraso, los
+    huecos se rellenan con lo ya guardado y la imagen va seguida. Es lo que
+    hace cualquier reproductor de video por internet, y por eso todos van con
+    retraso.
 
-    El bucle esta partido en :meth:`pump`, que hace UNA lectura, de modo que se
-    puede probar entero sin hilos, sin red y sin esperas.
+    COMO SE SABE CUANDO TOCA CADA FOTOGRAMA. No por cuando llego --eso es la
+    rafaga-- sino por `cv2.CAP_PROP_POS_MSEC`, que dice a que segundo del
+    stream pertenece. Con eso se descartan los sobrantes por tiempo del stream
+    (y sin descomprimirlos, con `grab()` en vez de `read()`, que ademas ahorra
+    CPU) y se entrega cada uno cuando le corresponde.
 
     Attributes:
         config: Configuracion de la ampliacion en directo.
@@ -698,7 +716,14 @@ class FrameGrabber:
             config: Configuracion de la ampliacion en directo.
             clock: Reloj monotono. Se inyecta para poder probar sin esperas.
             sleep: Funcion de espera. Se inyecta para poder probar sin esperas.
+
+        Raises:
+            ValueError: Si `buffer_fps` no es positivo.
         """
+        if config.buffer_fps <= 0:
+            raise ValueError(
+                f"config.live.buffer_fps tiene que ser positivo y es {config.buffer_fps}."
+            )
         self.config: LiveConfig = config
         self.reconnections: int = 0
         self.failed: bool = False
@@ -707,17 +732,27 @@ class FrameGrabber:
         self._clock = clock
         self._sleep = sleep
         self._capture: Optional[Any] = None
-        self._frames: Deque[Tuple[int, Image]] = deque(maxlen=config.queue_frames)
+        self._period = 1.0 / config.buffer_fps
+        # Un segundo de margen sobre el retraso pedido, para absorber el
+        # vaiven de las rafagas sin tirar lo que todavia hace falta.
+        self._capacity = max(
+            int(round((config.display_delay_seconds + 1.0) * config.buffer_fps)), 2
+        )
+        self._frames: Deque[BufferedFrame] = deque(maxlen=self._capacity)
+        self._last_kept: Optional[float] = None
+        self._anchor: Optional[Tuple[float, float]] = None
+        # Fotogramas que el colchon ha tirado por la izquierda desde que se
+        # fijo el cabezal. Mientras sea cero, que el frente vaya por delante
+        # del cabezal es lo normal: es lo que ya se ha servido.
+        self._evicted: int = 0
         self._produced: int = 0
         self._delivered: int = 0
         self._last_frame_at: float = clock()
         self._lock = threading.Lock()
         # Aviso de que hay fotograma nuevo. SIN ESTO el bucle principal tiene
         # que sondear, y en Windows `time.sleep` de 5 ms duerme unos 15 por la
-        # resolucion del temporizador: medido el 29/11/2026, el bucle se iba
-        # 210 ms por fotograma esperando, mas que todo el trabajo junto. Y era
-        # peor cuanto MAS rapido fuera el proceso, porque llegaba antes a
-        # sondear. Con el aviso, el bucle despierta en cuanto hay fotograma.
+        # resolucion del temporizador: medido, el bucle se iba 210 ms por
+        # fotograma esperando, mas que todo el trabajo junto.
         self._ready = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._running: bool = False
@@ -725,7 +760,7 @@ class FrameGrabber:
     # --- Recuentos -----------------------------------------------------------
     @property
     def produced(self) -> int:
-        """Fotogramas leidos del stream."""
+        """Fotogramas leidos del stream, guardados o no."""
         return self._produced
 
     @property
@@ -735,8 +770,22 @@ class FrameGrabber:
 
     @property
     def dropped(self) -> int:
-        """Fotogramas descartados por no dar tiempo a procesarlos."""
+        """Fotogramas leidos que no se han procesado."""
         return self._produced - self._delivered
+
+    @property
+    def pending(self) -> int:
+        """Fotogramas guardados esperando a que les toque."""
+        with self._lock:
+            return len(self._frames)
+
+    @property
+    def buffered_seconds(self) -> float:
+        """Segundos de stream que hay guardados por delante."""
+        with self._lock:
+            if len(self._frames) < 2:
+                return 0.0
+            return self._frames[-1].stream_seconds - self._frames[0].stream_seconds
 
     def is_stale(self) -> bool:
         """Dice si lleva demasiado sin entrar un fotograma.
@@ -750,31 +799,184 @@ class FrameGrabber:
 
     # --- Lectura -------------------------------------------------------------
     def pump(self) -> bool:
-        """Lee UN fotograma y lo deja como el ultimo disponible.
+        """Lee UN fotograma del stream y lo guarda si le toca.
+
+        Los que no tocan se descartan SIN descomprimir: `grab()` avanza y deja
+        leer la marca de tiempo, y solo se llama a `retrieve()` cuando el
+        fotograma se va a guardar.
 
         Returns:
-            True si entro un fotograma, False si la lectura fallo (y entonces
-            ya se ha intentado reconectar).
+            True si se leyo algo, False si la lectura fallo (y entonces ya se
+            ha intentado reconectar).
         """
         if self._capture is None:
             if not self._connect():
                 return False
 
-        ok, frame = self._capture.read()
-        if not ok or frame is None:
-            _logger.warning("El stream no devuelve fotogramas; se reconecta.")
-            self._connect()
+        try:
+            if not self._capture.grab():
+                _logger.warning("El stream no devuelve fotogramas; se reconecta.")
+                self._connect()
+                return False
+
+            self._produced += 1
+            stream = float(self._capture.get(cv2.CAP_PROP_POS_MSEC)) / 1000.0
+            if not self._is_due_to_keep(stream):
+                return True
+
+            ok, frame = self._capture.retrieve()
+        except Exception as error:
+            # La captura puede estar cerrandose desde otro hilo justo ahora:
+            # al parar, `stop()` la libera y OpenCV revienta desde dentro. No
+            # es un fallo del directo, asi que no se avisa a voces.
+            _logger.debug("Lectura interrumpida: %s", error)
             return False
 
+        if not ok or frame is None:
+            return True
+
         with self._lock:
-            self._produced += 1
-            # El deque tiene tope: al llenarse tira el mas antiguo solo, que
-            # es justo lo que hay que hacer para no acumular retraso.
-            self._frames.append((self._produced, frame))
+            self._last_kept = stream
+            if len(self._frames) == self._capacity:
+                self._evicted += 1
+            self._frames.append(
+                BufferedFrame(index=self._produced, image=frame, stream_seconds=stream)
+            )
             self._last_frame_at = self._clock()
         self._ready.set()
         return True
 
+    def _is_due_to_keep(self, stream: float) -> bool:
+        """Dice si este fotograma toca guardarlo.
+
+        Se mide en tiempo DEL STREAM y no en tiempo real, que es la diferencia
+        que importa: durante una rafaga llegan 300 fotogramas en medio segundo
+        de reloj, pero representan varios segundos de vuelo y hay que quedarse
+        con unos cuantos repartidos, no con los primeros.
+
+        Args:
+            stream: Segundo del stream al que pertenece el fotograma.
+
+        Returns:
+            True si hay que guardarlo.
+        """
+        with self._lock:
+            last = self._last_kept
+        if last is None:
+            return True
+        avance = stream - last
+        if avance < 0 or avance > self.config.resync_gap_seconds:
+            # El stream ha saltado hacia atras o hay un hueco grande: pasa al
+            # reconectar. Se vuelve a sincronizar desde aqui.
+            self._resync()
+            return True
+        return avance >= self._period
+
+    def _resync(self) -> None:
+        """Tira el colchon y vuelve a sincronizar la reproduccion.
+
+        LOS FOTOGRAMAS GUARDADOS SE TIRAN, y no es un detalle: despues de un
+        salto --una reconexion, o el stream empezando en otro punto-- lo que
+        queda en el colchon pertenece a otra linea de tiempo. Mezclarlos daria
+        un hueco enorme entre dos fotogramas seguidos y la reproduccion saldria
+        disparada para "ponerse al dia" de algo que nunca paso.
+        """
+        with self._lock:
+            self._frames.clear()
+            self._last_kept = None
+            self._anchor = None
+            self._evicted = 0
+
+    # --- Entrega -------------------------------------------------------------
+    def next_frame(
+        self, timeout: float = 0.0, now: Optional[float] = None
+    ) -> Optional[BufferedFrame]:
+        """Devuelve el fotograma que toca enseñar ahora, o None si no toca.
+
+        Mientras no hay colchon suficiente no se entrega nada: es la espera del
+        principio, la misma que hace cualquier reproductor antes de arrancar.
+        Despues se entrega siguiendo el reloj, de modo que el video va a su
+        velocidad real aunque los fotogramas hayan llegado a rafagas.
+
+        Args:
+            timeout: Segundos que se espera a que entre uno nuevo. Esperar aqui
+                evita sondear con `sleep` en el bucle principal.
+            now: Reloj monotono. Se inyecta para poder probar sin esperas.
+
+        Returns:
+            El fotograma que toca, o None si todavia no toca ninguno.
+        """
+        if timeout > 0 and not self._frames:
+            self._ready.wait(timeout)
+        now = self._clock() if now is None else now
+
+        with self._lock:
+            if not self._frames:
+                self._ready.clear()
+                self._anchor = None
+                return None
+
+            if self._anchor is None:
+                span = (
+                    self._frames[-1].stream_seconds - self._frames[0].stream_seconds
+                )
+                if span < self.config.display_delay_seconds:
+                    return None
+                self._anchor = (self._frames[0].stream_seconds, now)
+                self._evicted = 0
+
+            target = self._anchor[0] + (now - self._anchor[1])
+            # SI EL COLCHON SE HA IDO POR DELANTE, se continua desde lo mas
+            # antiguo que queda. Pasa porque el lector recibe algo mas deprisa
+            # que el tiempo real --va vaciando lo que YouTube tiene ya
+            # descargado-- asi que el colchon se llena y tira por la izquierda
+            # justo los fotogramas que tocaba servir. Sin esto el cabezal se
+            # quedaba atras y no llegaba a tiempo casi ninguno: medido, 16
+            # fotogramas procesados en 120 s.
+            if self._evicted and self._frames[0].stream_seconds > target:
+                target = self._frames[0].stream_seconds
+                self._anchor = (target, now)
+                self._evicted = 0
+
+            chosen: Optional[BufferedFrame] = None
+            while self._frames and self._frames[0].stream_seconds <= target:
+                chosen = self._frames.popleft()
+            if not self._frames:
+                # Se ha vaciado: hay que volver a coger colchon antes de
+                # seguir, o se veria a tirones otra vez.
+                self._anchor = None
+                self._evicted = 0
+            if chosen is None:
+                return None
+            self._delivered += 1
+            return chosen
+
+    # --- Hilo ----------------------------------------------------------------
+    def start(self) -> None:
+        """Arranca el hilo de lectura."""
+        if self._thread is not None:
+            return
+        self._running = True
+        self._thread = threading.Thread(
+            target=self._loop, name="live-frame-grabber", daemon=True
+        )
+        self._thread.start()
+
+    def _loop(self) -> None:
+        """Bucle del hilo: leer sin parar hasta que se pare o se rinda."""
+        while self._running:
+            if not self.pump() and (self.failed or not self._running):
+                break
+
+    def stop(self) -> None:
+        """Para el hilo y cierra el stream."""
+        self._running = False
+        if self._thread is not None:
+            self._thread.join(timeout=2.0)
+            self._thread = None
+        self._release()
+
+    # --- Conexion ------------------------------------------------------------
     def _connect(self) -> bool:
         """Abre el stream, reintentando con esperas que se van doblando.
 
@@ -782,6 +984,7 @@ class FrameGrabber:
             True si quedo abierto, False si se agotaron los intentos.
         """
         self._release()
+        self._resync()
         backoff = self.config.reconnect_backoff_seconds
         for attempt in range(1, self.config.reconnect_attempts + 1):
             try:
@@ -818,67 +1021,6 @@ class FrameGrabber:
             except Exception:  # pragma: no cover - depende del backend
                 pass
             self._capture = None
-
-    def next_frame(self, timeout: float = 0.0) -> Optional[Tuple[int, Image]]:
-        """Devuelve el fotograma mas antiguo que queda por procesar.
-
-        EL MAS ANTIGUO Y NO EL MAS NUEVO. Asi el bucle recorre los fotogramas
-        SEGUIDOS de cada rafaga, que es con lo que el seguimiento por flujo
-        optico funciona. El retraso no se dispara porque la cola tiene tope: lo
-        que no cabe lo tira el propio deque, y entonces se salta hacia delante.
-
-        Args:
-            timeout: Segundos que se espera a que llegue uno. Con 0 se vuelve
-                enseguida. ESPERAR AQUI, y no sondear con `sleep` en el bucle,
-                es lo que evita la penalizacion del temporizador de Windows:
-                ver el comentario de `_ready`.
-
-        Returns:
-            El par (numero de fotograma, imagen), o None si no hay ninguno
-            pendiente.
-        """
-        if timeout > 0:
-            self._ready.wait(timeout)
-        with self._lock:
-            if not self._frames:
-                self._ready.clear()
-                return None
-            index, frame = self._frames.popleft()
-            if not self._frames:
-                self._ready.clear()
-            self._delivered += 1
-            return index, frame
-
-    @property
-    def pending(self) -> int:
-        """Fotogramas en cola esperando a ser procesados."""
-        with self._lock:
-            return len(self._frames)
-
-    # --- Hilo ----------------------------------------------------------------
-    def start(self) -> None:
-        """Arranca el hilo de lectura."""
-        if self._thread is not None:
-            return
-        self._running = True
-        self._thread = threading.Thread(
-            target=self._loop, name="live-frame-grabber", daemon=True
-        )
-        self._thread.start()
-
-    def _loop(self) -> None:
-        """Bucle del hilo: leer sin parar hasta que se pare o se rinda."""
-        while self._running:
-            if not self.pump() and self.failed:
-                break
-
-    def stop(self) -> None:
-        """Para el hilo y cierra el stream."""
-        self._running = False
-        if self._thread is not None:
-            self._thread.join(timeout=2.0)
-            self._thread = None
-        self._release()
 
 
 # ---------------------------------------------------------------------------
@@ -1271,6 +1413,7 @@ __all__ = [
     "EpisodeStats",
     "EpisodeTracker",
     "FlightBoard",
+    "BufferedFrame",
     "FrameGrabber",
     "MotionGate",
     "LiveFrame",
