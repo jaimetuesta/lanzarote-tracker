@@ -260,10 +260,13 @@ def test_only_the_unlabelled_clips_are_pending() -> None:
     assert pending_clips(available, labelled) == ["clip_A", "clip_C"]
 
 
-def test_only_front_and_back_train_the_classifier() -> None:
-    """Los clips de perfil o sin avion se guardan pero no entrenan.
+def test_the_profile_clips_train_but_the_empty_ones_do_not() -> None:
+    """De perfil ES una clase; sin avion no.
 
-    Se guardan para no volver a mirarlos al seguir etiquetando otro dia.
+    Un clip de perfil ensena al clasificador a NO pronunciarse, que es
+    justo lo que le faltaba cuando solo habia dos clases. Uno sin avion no
+    ensena nada, pero se guarda etiquetado para no volver a mirarlo al seguir
+    etiquetando otro dia.
     """
     labels: List[ClipLabel] = [
         ClipLabel("clip_A", "front", 12),
@@ -272,7 +275,11 @@ def test_only_front_and_back_train_the_classifier() -> None:
         ClipLabel("clip_D", "no_plane", 12),
     ]
 
-    assert [label.clip for label in usable_labels(labels)] == ["clip_A", "clip_B"]
+    assert [label.clip for label in usable_labels(labels)] == [
+        "clip_A",
+        "clip_B",
+        "clip_C",
+    ]
     assert label_counts(labels) == {"front": 1, "back": 1, "unclear": 1, "no_plane": 1}
 
 

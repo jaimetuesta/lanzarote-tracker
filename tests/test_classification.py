@@ -587,3 +587,82 @@ def test_the_configured_runway_is_one_of_the_known_ones() -> None:
     config = get_config().classification
     assert (("front", config.runway_in_use)) in PHASE_TABLE
     assert set(config.available_runways) == {key[1] for key in PHASE_TABLE}
+
+
+# ---------------------------------------------------------------------------
+# Tres clases: el sistema tiene que poder abstenerse
+# ---------------------------------------------------------------------------
+@pytest.fixture()
+def three_class_set() -> Tuple[List[Image], List[str]]:
+    """Conjunto de entrenamiento con las TRES clases.
+
+    Returns:
+        Los recortes y sus etiquetas.
+    """
+    images: List[Image] = []
+    labels: List[str] = []
+    for index in range(8):
+        images.append(textured_patch(index, bright=True))
+        labels.append("front")
+        images.append(textured_patch(100 + index, bright=False))
+        labels.append("back")
+        # Una tercera textura, ni una cosa ni la otra: rayas.
+        patch = np.full((96, 140, 3), 128, dtype=np.uint8)
+        for offset in range(0, 140, 12):
+            cv2.line(patch, (offset + index, 0), (offset + index, 96), (15, 15, 15), 4)
+        images.append(cv2.GaussianBlur(patch, (3, 3), 0))
+        labels.append("unclear")
+    return images, labels
+
+
+def test_the_confidence_is_well_defined_with_three_classes(
+    classification: ClassificationConfig, three_class_set: Tuple[List[Image], List[str]]
+) -> None:
+    """Con tres clases la confianza sigue entre 0,5 y 1.
+
+    Es un fallo que no da ningun error: con dos clases `decision_function`
+    devuelve un solo numero con signo, y con tres devuelve uno por clase.
+    Quedarse con la primera componente, como valia para dos, daria un numero
+    sin significado y nadie se enteraria.
+
+    Args:
+        classification: Configuracion de clasificacion.
+        three_class_set: Recortes y etiquetas de las tres clases.
+    """
+    images, labels = three_class_set
+    classifier = BowOrientationClassifier(classification)
+    classifier.fit(images, labels)
+
+    for image in images:
+        orientation = classifier.predict(image)
+        assert orientation.label in {"front", "back", "unclear"}
+        assert 0.5 <= orientation.confidence <= 1.0
+
+
+def test_a_profile_prediction_makes_the_system_abstain(
+    classification: ClassificationConfig,
+) -> None:
+    """Clasificar "de perfil" deja al decisor sin veredicto.
+
+    Es el motivo entero de la tercera clase: antes el clasificador tenia que
+    elegir entre llegada y salida aunque el avion fuera de perfil, y acababa
+    dando una respuesta equivocada con toda seguridad.
+
+    Args:
+        classification: Configuracion de clasificacion.
+    """
+    config = replace(classification, decision_frames=3, runway_in_use="03")
+    decider = PhaseDecider(config)
+
+    decisions = [decider.update(Orientation("unclear")) for _ in range(5)]
+
+    assert all(item.phase == FlightPhase.UNKNOWN for item in decisions)
+
+
+def test_the_profile_class_is_in_the_table_but_has_no_phase() -> None:
+    """"De perfil" es una clase que se aprende, pero no deduce ninguna fase."""
+    config = get_config().classification
+
+    assert "unclear" in config.class_names
+    assert "unclear" not in config.excluded_labels
+    assert infer_phase(Orientation("unclear"), config.runway_in_use) == FlightPhase.UNKNOWN

@@ -116,15 +116,29 @@ tradicional**. En la práctica:
   avión como un agujero en la región de cielo, y en estos clips la mayoría están en
   tierra, donde no hay tal agujero. **`classic` se conserva y se mantiene funcionando**:
   es la línea base medida del informe;
-- **CLASIFICACIÓN: el backend por defecto sigue siendo `bow`,** que ya está implementado
-  y medido (29/11/2026). Entrenado sobre 797 recortes de 71 clips, con vocabulario de
-  200 palabras y el SVM pesando las clases, da en **test** un 84,2 % de acierto por
-  recorte y un 78,8 % de exactitud equilibrada, frente al 78,0 % y 50,0 % de decir
-  siempre «de frente». **La comparación que vale es la equilibrada**, porque las clases
-  están muy desiguales. Por clip sale 87,5 %, pero el test solo tiene 16 clips y 4 de
-  ellos «de espaldas», así que ese número no concluye nada: para medir en serio hace
-  falta validación cruzada sobre los 102 clips o más clips «de espaldas». Antes de
-  cambiar a la CNN hay que medirla contra estos números;
+- **CLASIFICACIÓN: el backend por defecto sigue siendo `bow`,** implementado y medido
+  (29/11/2026). Son **TRES clases**, no dos: `front`, `back` y `unclear` (de perfil).
+  Con dos, el clasificador no tenía forma de abstenerse y en un clip real dio
+  «llegada» de una salida con toda seguridad; como un tercio de los clips son de
+  perfil, el fallo no era raro. Entrenado sobre 1.837 recortes de 165 clips, en **test**
+  da **76,9 % de acierto por clip y 75,6 % de exactitud equilibrada**, frente al 46,2 %
+  y 50,0 % de decir siempre «de frente»; por recorte, 66,2 % y 64,1 %. **La comparación
+  que vale es la equilibrada**, porque las clases están desiguales. El test tiene 26
+  clips (12 front, 10 unclear, 4 back): con 4 clips «de espaldas» ese número no
+  concluye, y para medir en serio hace falta validación cruzada sobre los 165 clips.
+  Antes de cambiar a la CNN hay que medirla contra estos números;
+- **Un umbral de confianza NO sirve para filtrar los fallos del clasificador** (medido
+  el 29/11/2026). Sobre los clips de test, la proporción de recortes que votan lo mismo
+  es del 76 % cuando el clip se clasifica bien y del 72 % cuando se clasifica mal, con
+  rangos solapados (45–100 % y 50–100 %). Subir el listón descartaría tantos aciertos
+  como fallos. No lo reintentes sin medirlo de nuevo con más datos;
+- **Pendiente y conocido:** `PhaseDecider` da el veredicto en cuanto encuentra
+  `decision_frames` fotogramas seguidos de acuerdo, y en un clip de 3.359 fotogramas esa
+  racha aparece por azar aunque el clasificador acierte poco (se vio disparar en el
+  fotograma 9 y, tras reentrenar, en el 53). Además `run_tracker.py` fija la fase la
+  primera vez y ya no la revisa. Las métricas de arriba se calculan por MAYORÍA sobre
+  todos los recortes del clip, que no es la misma regla, así que **el número medido no
+  describe del todo lo que hace el sistema en marcha**. Hay que decidir una sola regla;
 - los frameworks siguen fuera de `environment.yml`, en el extra
   `pip install -e ".[dl]"` (ver `pyproject.toml`). **Pero al ser `coco` el detector por
   defecto, el extra ya hace falta para ejecutar el sistema**: con el entorno base pelado

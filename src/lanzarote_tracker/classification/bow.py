@@ -341,12 +341,19 @@ class BowOrientationClassifier(OrientationClassifier):
         return Orientation(label=label, confidence=self._confidence(histogram))
 
     def _confidence(self, histogram: np.ndarray) -> float:
-        """Convierte la distancia al margen del SVM en una confianza de 0,5 a 1.
+        """Convierte el margen del SVM en una confianza de 0,5 a 1.
 
         NO es una probabilidad calibrada: `decision_function` da la distancia
-        con signo al hiperplano, asi que lo unico que significa es lo lejos que
-        cae el recorte de la frontera. Se aplasta con una sigmoide para que
-        valga 0,5 justo encima de la frontera y se acerque a 1 lejos de ella.
+        al hiperplano, asi que lo unico que significa es lo lejos que cae el
+        recorte de la frontera. Se aplasta con una sigmoide para que valga 0,5
+        justo encima de la frontera y se acerque a 1 lejos de ella.
+
+        CON DOS CLASES Y CON TRES NO ES LO MISMO, y confundirlo no da ningun
+        error. Con dos, `decision_function` devuelve un solo numero con signo
+        y el margen es su valor absoluto. Con tres devuelve una puntuacion por
+        clase, y el margen es cuanto le saca la ganadora a la segunda: quedarse
+        con la primera componente, como se hacia cuando solo habia dos clases,
+        daria un numero que no significa nada.
 
         Args:
             histogram: Histograma de palabras de la imagen, con forma (1, N).
@@ -356,8 +363,13 @@ class BowOrientationClassifier(OrientationClassifier):
         """
         if self._svm is None:
             return 0.0
-        distance = float(np.ravel(self._svm.decision_function(histogram))[0])
-        return float(1.0 / (1.0 + np.exp(-abs(distance))))
+        scores = np.atleast_2d(self._svm.decision_function(histogram))[0]
+        if scores.size == 1:
+            margin = abs(float(scores[0]))
+        else:
+            ordered = np.sort(scores)
+            margin = float(ordered[-1] - ordered[-2])
+        return float(1.0 / (1.0 + np.exp(-margin)))
 
     # -- Persistencia ---------------------------------------------------------
     def save(self, directory: Path) -> Tuple[Path, ...]:

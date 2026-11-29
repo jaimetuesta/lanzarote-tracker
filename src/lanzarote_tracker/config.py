@@ -454,9 +454,17 @@ class ClassificationConfig:
 
     backend: str = "bow"
     available_backends: Tuple[str, ...] = ("bow", "cnn")
-    #: Etiquetas de orientacion: el avion se ve de frente (viene hacia camara) o
-    #: de espaldas (se aleja de camara).
-    class_names: Tuple[str, ...] = ("front", "back")
+    #: Etiquetas de orientacion: el avion viene hacia camara (`front`), se
+    #: aleja (`back`) o se ve de perfil (`unclear`).
+    #:
+    #: `unclear` ES UNA CLASE DE PLENO DERECHO DESDE EL 29/11/2026, no un cajon
+    #: de sastre. Con solo dos clases el clasificador no tiene forma de
+    #: abstenerse: ve un avion rodando de perfil, que no es ni lo uno ni lo
+    #: otro, y tiene que elegir. Se vio en un clip real, donde el sistema dijo
+    #: "llegada" de una salida con mucha seguridad. Como un tercio de los clips
+    #: son de perfil, el fallo no es raro. Con la tercera clase, `infer_phase`
+    #: devuelve UNKNOWN y `PhaseDecider` no se pronuncia, que es lo correcto.
+    class_names: Tuple[str, ...] = ("front", "back", "unclear")
 
     # --- Backend bow ---------------------------------------------------------
     #: Numero de palabras visuales del vocabulario (clusters de K-means).
@@ -516,8 +524,10 @@ class ClassificationConfig:
         }
     )
     #: Etiquetas que NO entran en el dataset: el clip se guarda etiquetado para
-    #: no volver a mirarlo, pero se queda fuera del entrenamiento.
-    excluded_labels: Tuple[str, ...] = ("unclear", "no_plane")
+    #: no volver a mirarlo, pero se queda fuera del entrenamiento. Solo queda
+    #: fuera el clip sin avion, que no ensena nada; el de perfil SI entra,
+    #: como tercera clase (ver `class_names`).
+    excluded_labels: Tuple[str, ...] = ("no_plane",)
     #: Rejilla del mosaico de revision y altura de cada casilla, en pixeles.
     review_columns: int = 4
     review_tile_height: int = 270

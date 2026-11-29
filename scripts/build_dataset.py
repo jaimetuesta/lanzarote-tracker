@@ -210,12 +210,14 @@ def main() -> int:
         _logger.error("%s", error)
         return 1
 
+    classes = sorted(set(labels_by_clip.values()))
     for name in ("train", "val", "test"):
         members: List[str] = list(splits[name])
-        front = sum(1 for clip in members if labels_by_clip[clip] == "front")
-        _logger.info(
-            "%-6s %3d clips  (front %d, back %d)", name, len(members), front, len(members) - front
+        detail = ", ".join(
+            f"{label} {sum(1 for clip in members if labels_by_clip[clip] == label)}"
+            for label in classes
         )
+        _logger.info("%-6s %3d clips  (%s)", name, len(members), detail)
     for path in paths_written:
         _logger.info("Escrito %s", path)
     return 0

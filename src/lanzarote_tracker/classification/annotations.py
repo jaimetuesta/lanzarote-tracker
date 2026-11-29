@@ -64,8 +64,14 @@ class ClipLabel:
 
     @property
     def is_usable(self) -> bool:
-        """True si la etiqueta sirve para entrenar."""
-        return self.label in ("front", "back")
+        """True si la etiqueta sirve para entrenar.
+
+        Lo que la deja fuera esta en `ClassificationConfig.excluded_labels`.
+        Hoy solo queda fuera `no_plane`: un clip sin avion no ensena nada,
+        mientras que uno de perfil si, porque es la clase con la que el sistema
+        aprende a no pronunciarse.
+        """
+        return self.label not in ClassificationConfig().excluded_labels
 
 
 def annotations_path(
@@ -305,8 +311,8 @@ def usable_labels(labels: Iterable[ClipLabel]) -> List[ClipLabel]:
         labels: Etiquetas a filtrar.
 
     Returns:
-        Solo las de orientacion ("front" y "back"), fuera `unclear` y
-        `no_plane`.
+        Las que entrenan: hoy "front", "back" y "unclear" (de perfil). Fuera
+        se queda `no_plane`, que no ensena nada.
     """
     return [label for label in labels if label.is_usable]
 
