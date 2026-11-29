@@ -42,6 +42,28 @@ _logger = get_logger(__name__)
 #: Segundos que se muestra el aviso de lectura descartada.
 DISCARD_NOTICE_SECONDS = 2.5
 
+
+def build_undistorter(config: AppConfig) -> Optional[Undistorter]:
+    """Prepara la correccion de distorsion si hay calibracion guardada.
+
+    Args:
+        config: Configuracion de la aplicacion.
+
+    Returns:
+        El corrector, o None si no se va a corregir.
+    """
+    if not config.security.undistort:
+        return None
+    result = try_load_calibration(config.paths, config.calibration)
+    if result is None:
+        return None
+    try:
+        return Undistorter(result)
+    except Exception as error:  # pragma: no cover - depende del hardware
+        _logger.warning("No se pudo preparar la correccion de distorsion: %s", error)
+        return None
+
+
 def run(config: AppConfig) -> int:
     """Ejecuta el bucle de desbloqueo sobre la webcam.
 
