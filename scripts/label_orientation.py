@@ -80,6 +80,11 @@ LABEL_TEXT: Dict[str, str] = {
     "back": "DE ESPALDAS (cola)",
     "unclear": "de perfil / dudoso",
     "no_plane": "sin avion",
+    # Anotacion de MOVIMIENTO (`scripts/label_movement.py`), que reutiliza
+    # esta misma ventana. No es la etiqueta del clasificador.
+    "landing": "ATERRIZA (tren fuera, baja)",
+    "takeoff": "DESPEGA (rota, sube)",
+    "taxiing": "solo rueda / no se sabe",
 }
 
 #: Color de cada etiqueta en BGR.
@@ -88,6 +93,9 @@ LABEL_COLOR: Dict[str, Sequence[int]] = {
     "back": (0, 170, 255),
     "unclear": (0, 215, 215),
     "no_plane": (120, 120, 120),
+    "landing": (0, 220, 0),
+    "takeoff": (0, 170, 255),
+    "taxiing": (0, 215, 215),
 }
 
 
@@ -199,6 +207,7 @@ def clips_to_show(
     labels: Dict[str, ClipLabel],
     review: bool,
     only: Optional[str],
+    restrict: Optional[Sequence[str]] = None,
 ) -> List[str]:
     """Decide que clips hay que mirar en esta sesion.
 
@@ -207,10 +216,17 @@ def clips_to_show(
         labels: Etiquetas ya puestas.
         review: True para repasar los ya etiquetados en vez de los pendientes.
         only: Si se da, solo los clips con esa etiqueta (implica repaso).
+        restrict: Si se da, solo estos clips. Lo usa
+            `scripts/label_movement.py` para mirar unicamente los clips cuya
+            orientacion ya se conoce, que son los unicos sobre los que la
+            tabla de pista predice algo.
 
     Returns:
         Los nombres de los clips, en orden cronologico.
     """
+    if restrict is not None:
+        allowed = set(restrict)
+        grouped = {clip: frames for clip, frames in grouped.items() if clip in allowed}
     if only is not None:
         return [clip for clip in grouped if labels.get(clip, None) and labels[clip].label == only]
     if review:
@@ -218,13 +234,23 @@ def clips_to_show(
     return pending_clips(grouped, labels)
 
 
-def run(config: AppConfig, review: bool, only: Optional[str]) -> int:
+def run(
+    config: AppConfig,
+    review: bool,
+    only: Optional[str],
+    restrict: Optional[Sequence[str]] = None,
+) -> int:
     """Etiqueta los clips uno a uno hasta que se acaben o se salga.
+
+    La ventana y las teclas salen de `config.classification`, asi que este
+    mismo bucle sirve para anotar otra cosa cambiando la configuracion: es lo
+    que hace `scripts/label_movement.py` con el movimiento.
 
     Args:
         config: Configuracion de la aplicacion.
         review: True para repasar los clips ya etiquetados.
         only: Repasar solo los clips con esta etiqueta.
+        restrict: Si se da, solo se miran estos clips.
 
     Returns:
         0 si termina correctamente, 1 si no hay nada que etiquetar.
@@ -238,7 +264,7 @@ def run(config: AppConfig, review: bool, only: Optional[str]) -> int:
         return 1
 
     labels = load_labels(config.paths, config.classification)
-    queue = clips_to_show(grouped, labels, review, only)
+    queue = clips_to_show(grouped, labels, review, only, restrict)
     if not queue:
         _logger.info(
             "No queda ningun clip por etiquetar: %s. Usa --review para repasarlos.",

@@ -23,9 +23,18 @@ ADS-B y no se pudo:
   de la tabla, pero con 11 llegadas en total no es concluyente.
 
 Ademas la referencia de ADS-B sale del mismo cruce por tiempo que ya sabemos
-que falla, asi que no es un arbitro fiable. La forma barata de zanjarlo es
-mirar un puñado de clips y anotar a mano si el avion aterriza o despega, que
-se ve a simple vista (tren desplegado y descenso, o rotacion y ascenso).
+que falla, asi que no es un arbitro fiable.
+
+COMO SE ZANJA, que ya esta montado: se anota a mano si el avion aterriza o
+despega --se ve a simple vista por el tren desplegado y el descenso, o por la
+rotacion y el ascenso-- con `python scripts/label_movement.py`, y se cruza con
+el etiquetado de orientacion con `python scripts/check_runway_table.py`. La
+logica del contraste es :func:`check_table`, aqui mismo.
+
+OJO CON LEER EL RESULTADO. Un acierto BAJO no tumba el criterio: quiere decir
+que la tabla esta al reves para esos clips, o sea que la cabecera en uso era la
+otra. Lo que lo tumbaria es quedarse por el medio, que significaria que la
+orientacion no predice el movimiento con una cabecera fija.
 
 Fuera de las practicas: justificar el criterio en el informe con bibliografia
 o con la geometria de la camara.
@@ -35,7 +44,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import Dict, Optional, Tuple
+from typing import Dict, Optional, Sequence, Tuple
 
 from lanzarote_tracker.classification.base import Orientation
 from lanzarote_tracker.config import ClassificationConfig
@@ -114,6 +123,121 @@ def infer_phase(orientation: Orientation, runway: str) -> FlightPhase:
             "`config.classification.runway_in_use`."
         )
     return PHASE_TABLE.get((orientation.label, runway), FlightPhase.UNKNOWN)
+
+
+#: Como se llama cada movimiento anotado a mano y que fase significa.
+MOVEMENT_PHASE: Dict[str, FlightPhase] = {
+    "landing": FlightPhase.ARRIVAL,
+    "takeoff": FlightPhase.DEPARTURE,
+}
+
+
+@dataclass(frozen=True)
+class TableEvidence:
+    """Lo que dicen los clips anotados sobre la tabla orientacion x cabecera.
+
+    Attributes:
+        runway: Cabecera con la que se ha contrastado.
+        counts: Cuantos clips hay de cada (orientacion, movimiento).
+        agree: Clips en los que la tabla acierta.
+        total: Clips contrastados.
+        enough: True si hay clips suficientes de cada orientacion.
+    """
+
+    runway: str
+    counts: Dict[Tuple[str, str], int]
+    agree: int
+    total: int
+    enough: bool
+
+    @property
+    def rate(self) -> float:
+        """Proporcion de clips en los que la tabla acierta, de 0 a 1."""
+        return self.agree / float(self.total) if self.total else 0.0
+
+    @property
+    def verdict(self) -> str:
+        """Que hay que hacer con la tabla, en una palabra.
+
+        Returns:
+            "insuficiente" si no hay clips bastantes, "correcta" si acierta
+            claramente, "invertida" si falla claramente --y entonces la
+            cabecera en uso es la otra, o la tabla esta al reves-- y "sin
+            relacion" si se queda por el medio, que querria decir que la
+            orientacion no predice el movimiento con esta cabecera fija.
+        """
+        if not self.enough:
+            return "insuficiente"
+        if self.rate >= 0.8:
+            return "correcta"
+        if self.rate <= 0.2:
+            return "invertida"
+        return "sin relacion"
+
+
+def check_table(
+    pairs: Sequence[Tuple[str, str]],
+    runway: str,
+    minimum: int = 10,
+) -> TableEvidence:
+    """Contrasta la tabla contra clips anotados a mano.
+
+    QUE SE ESTA MIDIENDO. Cada clip aporta su ORIENTACION, que viene del
+    etiquetado del clasificador, y su MOVIMIENTO, anotado a mano mirando el
+    video. La tabla dice que fase predice cada orientacion con la cabecera en
+    uso; aqui se cuenta cuantas veces acierta.
+
+    POR QUE NO SE USA ADS-B PARA ESTO. Porque ya se intento y no concluye: el
+    cruce por tiempo deja 23 clips inequivocos y 20 de ellos son salidas. La
+    anotacion a mano es la unica fuente que no arrastra ese sesgo.
+
+    OJO CON LA LECTURA. Un acierto muy BAJO no significa que la orientacion no
+    sirva: significa que la tabla esta al reves para estos clips, que es lo
+    mismo que decir que la cabecera en uso era la otra. Lo que invalidaria el
+    criterio es quedarse por el medio.
+
+    Args:
+        pairs: Pares (orientacion, movimiento) de cada clip. Las orientaciones
+            que la tabla no cubre y los movimientos que no son "landing" ni
+            "takeoff" se ignoran.
+        runway: Cabecera con la que se contrasta.
+        minimum: Clips de cada orientacion que hacen falta para concluir.
+
+    Returns:
+        El recuento y el veredicto.
+
+    Raises:
+        ValueError: Si la cabecera no es una de las configuradas.
+    """
+    known_runways = {key[1] for key in PHASE_TABLE}
+    if runway not in known_runways:
+        raise ValueError(
+            f"Cabecera desconocida: {runway!r}. En GCRR son "
+            f"{', '.join(sorted(known_runways))}."
+        )
+
+    counts: Dict[Tuple[str, str], int] = {}
+    per_orientation: Dict[str, int] = {}
+    agree = 0
+    total = 0
+    for orientation, movement in pairs:
+        expected = PHASE_TABLE.get((orientation, runway))
+        actual = MOVEMENT_PHASE.get(movement)
+        if expected is None or actual is None:
+            continue
+        counts[(orientation, movement)] = counts.get((orientation, movement), 0) + 1
+        per_orientation[orientation] = per_orientation.get(orientation, 0) + 1
+        total += 1
+        if expected is actual:
+            agree += 1
+
+    orientations = {key[0] for key in PHASE_TABLE}
+    enough = bool(per_orientation) and all(
+        per_orientation.get(name, 0) >= minimum for name in orientations
+    )
+    return TableEvidence(
+        runway=runway, counts=counts, agree=agree, total=total, enough=enough
+    )
 
 
 class PhaseDecider:
@@ -230,4 +354,13 @@ class PhaseDecider:
         self._seen = 0
 
 
-__all__ = ["PHASE_TABLE", "FlightPhase", "PhaseDecision", "infer_phase", "PhaseDecider"]
+__all__ = [
+    "PHASE_TABLE",
+    "MOVEMENT_PHASE",
+    "FlightPhase",
+    "PhaseDecision",
+    "TableEvidence",
+    "check_table",
+    "infer_phase",
+    "PhaseDecider",
+]

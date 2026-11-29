@@ -181,6 +181,17 @@ No las reabras sin que te lo pidan.
   (`scripts/track_flights.py` junto a `scripts/record_clips.py`). Los datos ADS-B son
   efímeros: un clip grabado sin el seguimiento en marcha se queda sin ficha y ya no hay
   forma de recuperarla.
+- **La tabla orientación × cabecera de pista SIGUE SIN MEDIRSE, y es lo único del
+  alcance base que no lo está.** El sistema dice «llegada» o «salida» apoyándose en ella.
+  La herramienta para zanjarlo está montada desde el 29/11/2026:
+  `scripts/label_movement.py` anota a mano si el avión aterriza o despega (solo sobre los
+  102 clips ya etiquetados de frente o de espaldas, que son los únicos sobre los que la
+  tabla predice algo) y `scripts/check_runway_table.py` lo cruza. **Léelo con cuidado:**
+  un acierto bajo NO tumba el criterio, quiere decir que la cabecera en uso era la otra y
+  basta cambiar `runway_in_use`; lo que lo tumbaría es quedarse por el medio, que
+  significaría que la orientación no predice el movimiento con una cabecera fija —y
+  entonces habría que saber qué cabecera estaba en uso en CADA clip, no fijarla en la
+  configuración. Hacen falta 10 clips de cada orientación para que dé veredicto.
 - **Llegada o salida se deduce por DOS vías independientes y no hay que mezclarlas:**
   `classification/arrival_departure.py` lo hace **por visión** (frente/espaldas + sentido
   de la pista) y es lo que evalúa el proyecto; `identification/movement.py` lo hace por el
@@ -329,6 +340,8 @@ python scripts/main.py
 
 # Clasificador: entrenar y medir
 python scripts/label_orientation.py
+python scripts/label_movement.py       # contraste de la tabla de pista
+python scripts/check_runway_table.py
 python scripts/build_dataset.py
 python scripts/train_classifier.py
 python scripts/cross_validate.py          # EL NUMERO DEL INFORME SALE DE AQUI (~40 min)

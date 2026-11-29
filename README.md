@@ -149,6 +149,8 @@ Todos los scripts aceptan `--help`.
 | `scripts/extract_frames.py` | Extrae fotogramas de los clips | Funciona |
 | `scripts/build_dataset.py` | División train/val/test por clips completos | Funciona |
 | `scripts/label_orientation.py` | Etiqueta a mano la orientación de cada clip | Funciona |
+| `scripts/label_movement.py` | Anota a mano si aterriza o despega | Funciona |
+| `scripts/check_runway_table.py` | Contrasta la tabla orientación × pista | Funciona |
 | `scripts/train_classifier.py` | Entrena el clasificador de orientación | Funciona |
 | `scripts/cross_validate.py` | Validación cruzada por clips sobre todo el dataset | Funciona |
 | `scripts/run_tracker.py` | Detección + seguimiento + clasificación + ficha | Funciona |

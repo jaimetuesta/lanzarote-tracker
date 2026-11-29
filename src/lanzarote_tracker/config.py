@@ -523,6 +523,37 @@ class ClassificationConfig:
             "x": "no_plane",
         }
     )
+    #: --- Anotacion de MOVIMIENTO, para contrastar la tabla de pista --------
+    #:
+    #: NO ES LA ETIQUETA DEL CLASIFICADOR Y NO SE USA PARA ENTRENAR. El
+    #: clasificador predice ORIENTACION (frente/espaldas); esto es otra cosa:
+    #: si el avion aterriza o despega. Sirve para una sola pregunta, que es la
+    #: unica del alcance base que sigue sin medirse: si la tabla
+    #: orientacion x cabecera de `arrival_departure.PHASE_TABLE` acierta.
+    #:
+    #: Se anota a mano por lo mismo que la orientacion: ADS-B apunta la hora
+    #: del despegue o del aterrizaje, y el avion se ve rodando minutos antes o
+    #: despues, asi que cruzarlo por tiempo no resuelve (3,5 vuelos de media en
+    #: +-5 min y el 67 % de los clips con llegadas Y salidas).
+    movement_annotations_filename: str = "movement.csv"
+    #: Tecla de cada etiqueta en `scripts/label_movement.py`. "taxiing" es
+    #: imprescindible: en muchos clips el avion solo rueda y no se puede saber
+    #: que iba a hacer, y forzar una respuesta ahi inventaria datos.
+    movement_keys: Dict[str, str] = field(
+        default_factory=lambda: {
+            "a": "landing",
+            "d": "takeoff",
+            "r": "taxiing",
+            "x": "no_plane",
+        }
+    )
+    #: Etiquetas de movimiento que no sirven para contrastar la tabla.
+    movement_excluded: Tuple[str, ...] = ("taxiing", "no_plane")
+    #: Clips de cada orientacion que hacen falta para dar un veredicto. Con
+    #: menos, el contraste no concluye y se dice asi en vez de dar un numero
+    #: que no se sostiene.
+    min_clips_per_orientation: int = 10
+
     #: Etiquetas que NO entran en el dataset: el clip se guarda etiquetado para
     #: no volver a mirarlo, pero se queda fuera del entrenamiento. Solo queda
     #: fuera el clip sin avion, que no ensena nada; el de perfil SI entra,
