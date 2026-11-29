@@ -273,6 +273,21 @@ tradicional**. En la práctica:
   el índice concuerde, porque equivocarse **no da ningún error**: devuelve otra clase.
   Si algún día se cambia a un modelo de la familia YOLO, hay que cambiar también la
   convención a `contiguous80`;
+- **La cadencia de deteccion vale TAMBIEN sin objetivo** (corregido el 29/11/2026). En
+  `TrackingManager.should_detect`, no tener caja bastaba para detectar, asi que en un
+  clip **sin avion** el detector corria en todos los fotogramas en vez de uno de cada K.
+  Medido: un clip de 60 s tardaba **416 s** en procesarse, siete veces su propia
+  duracion, con 106 ms de detector por fotograma. Arreglado baja a 181 s. No era un caso
+  raro: 25 de los 191 clips no tienen avion y en otros muchos desaparece a ratos. Hay un
+  test que lo fija.
+- **Los clips son 1080p a 60 fps y el sistema procesa unos 21**, asi que mirarlos
+  fotograma a fotograma se ve a camara lenta. `run_tracker.py` reproduce a la velocidad
+  real saltando con `grab()` lo que no da tiempo a procesar, igual que el directo; con
+  `--no-realtime` se procesan todos, que es lo que interesa al escribir video.
+- **El clip por defecto de `main.py` NO es el mas reciente.** De los 191, 25 no tienen
+  avion y 63 lo tienen solo rodando de perfil: cogiendo el ultimo salia uno de esos casi
+  la mitad de las veces y el sistema parecia roto haciendo lo correcto. Se coge el mas
+  reciente etiquetado de frente o de espaldas.
 - `coco` encuentra VARIOS aviones cuando los hay. El sistema sigue a uno, así que hace
   falta una política de selección; lo natural es cruzarla con la ficha de ADS-B, que ya
   sabe cuál debería estar operando.

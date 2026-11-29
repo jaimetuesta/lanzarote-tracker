@@ -18,7 +18,7 @@ from lanzarote_tracker.config import AppConfig, get_config
 
 sys.path.insert(0, "scripts")
 
-from main import build_parser, describe_sequence, latest_clip  # noqa: E402
+from main import build_parser, default_clip, describe_sequence  # noqa: E402
 
 
 @pytest.fixture()
@@ -52,23 +52,64 @@ def test_an_unknown_shape_is_shown_as_it_comes(config: AppConfig) -> None:
     assert describe_sequence(other) == "hexagon rojo"
 
 
-def test_the_most_recent_clip_is_the_one_chosen(
+def test_a_clip_with_a_plane_wins_over_the_most_recent(
     config: AppConfig, tmp_path: Path
 ) -> None:
-    """Sin decir cual, se trabaja sobre el clip mas nuevo.
+    """Se elige un clip que enseñe algo, no el ultimo sin mas.
 
-    Los nombres llevan la marca de tiempo UTC, asi que el orden alfabetico es
-    el cronologico.
+    ES UN FALLO QUE PASO DE VERDAD: de los 191 clips, 25 no tienen avion y 63
+    lo tienen solo rodando de perfil. Cogiendo el ultimo salia uno de esos casi
+    la mitad de las veces, y el sistema parecia roto haciendo lo correcto.
 
     Args:
         config: Configuracion de la aplicacion.
         tmp_path: Directorio temporal de pytest.
     """
-    for name in ("clip_20261101T100000Z", "clip_20261128T161120Z", "clip_20261103T090000Z"):
-        (tmp_path / f"{name}{config.capture.clip_extension}").write_bytes(b"")
-    other = replace(config, paths=replace(config.paths, clips=tmp_path))
+    clips = tmp_path / "clips"
+    clips.mkdir()
+    annotations = tmp_path / "annotations"
+    annotations.mkdir()
+    for name in ("clip_a", "clip_b", "clip_z"):
+        (clips / f"{name}{config.capture.clip_extension}").write_bytes(b"")
+    (annotations / config.classification.annotations_filename).write_text(
+        """clip,label,frames,labelled_at
+clip_a,front,12,2026-11-29T00:00:00Z
+clip_b,unclear,12,2026-11-29T00:00:00Z
+clip_z,no_plane,12,2026-11-29T00:00:00Z
+""",
+        encoding="utf-8",
+    )
+    other = replace(
+        config,
+        paths=replace(config.paths, clips=clips, annotations=annotations),
+    )
 
-    chosen = latest_clip(other)
+    chosen = default_clip(other)
+
+    assert chosen is not None
+    # clip_z es el mas reciente por nombre, pero no tiene avion.
+    assert chosen.stem == "clip_a"
+
+
+def test_without_labels_the_most_recent_clip_is_used(
+    config: AppConfig, tmp_path: Path
+) -> None:
+    """Sin etiquetas no hay forma de elegir mejor, y se avisa.
+
+    Args:
+        config: Configuracion de la aplicacion.
+        tmp_path: Directorio temporal de pytest.
+    """
+    clips = tmp_path / "clips"
+    clips.mkdir()
+    for name in ("clip_20261101T100000Z", "clip_20261128T161120Z"):
+        (clips / f"{name}{config.capture.clip_extension}").write_bytes(b"")
+    other = replace(
+        config,
+        paths=replace(config.paths, clips=clips, annotations=tmp_path / "vacio"),
+    )
+
+    chosen = default_clip(other)
 
     assert chosen is not None
     assert chosen.stem == "clip_20261128T161120Z"
@@ -85,7 +126,7 @@ def test_without_clips_there_is_nothing_to_choose(
     """
     empty = replace(config, paths=replace(config.paths, clips=tmp_path / "no_existe"))
 
-    assert latest_clip(empty) is None
+    assert default_clip(empty) is None
 
 
 def test_the_flow_runs_the_unlock_by_default(config: AppConfig) -> None:
@@ -123,3 +164,52 @@ def test_the_live_run_is_an_option_of_the_same_flow(config: AppConfig) -> None:
 
     assert args.live
     assert not args.skip_unlock
+
+
+# ---------------------------------------------------------------------------
+# Reproduccion de los clips a su velocidad real
+# ---------------------------------------------------------------------------
+from run_tracker import fit_to_width, frames_behind  # noqa: E402
+
+
+def test_nothing_is_skipped_when_the_playback_keeps_up() -> None:
+    """Si se va al dia no se salta nada."""
+    # Un segundo transcurrido, 60 fps, 60 fotogramas consumidos: al dia.
+    assert frames_behind(index=60, elapsed=1.0, fps=60.0) == 0
+
+
+def test_the_frames_that_do_not_fit_are_skipped() -> None:
+    """Procesando a la mitad de velocidad se salta la mitad.
+
+    Es el caso real: clips a 60 fps y un sistema que procesa unos 26.
+    """
+    # Un segundo transcurrido y solo 26 fotogramas consumidos de los 60.
+    assert frames_behind(index=26, elapsed=1.0, fps=60.0) == 34
+
+
+def test_going_ahead_of_the_clip_skips_nothing() -> None:
+    """Si se va por delante no se salta: se esperaria, no se adelanta."""
+    assert frames_behind(index=120, elapsed=1.0, fps=60.0) == 0
+
+
+def test_a_clip_without_a_frame_rate_is_not_paced() -> None:
+    """Sin FPS no hay velocidad real a la que ir, y se procesa todo."""
+    assert frames_behind(index=0, elapsed=10.0, fps=0.0) == 0
+
+
+def test_the_frame_is_shrunk_only_for_the_window(config: AppConfig) -> None:
+    """Mostrar 1080p cuesta y no aporta en una ventana de 1280.
+
+    El proceso sigue con el fotograma entero: esto solo toca lo que se pinta.
+
+    Args:
+        config: Configuracion de la aplicacion.
+    """
+    import numpy as np
+
+    big = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    small = np.zeros((360, 640, 3), dtype=np.uint8)
+
+    assert fit_to_width(big, config).shape[1] == config.visualization.display_max_width
+    # Lo que ya cabe no se toca, ni siquiera para copiarlo.
+    assert fit_to_width(small, config) is small

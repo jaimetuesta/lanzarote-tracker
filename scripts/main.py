@@ -34,6 +34,7 @@ from typing import Optional
 
 import cv2
 
+from lanzarote_tracker.classification.annotations import load_labels
 from lanzarote_tracker.common.fps import FpsMeter, draw_fps
 from lanzarote_tracker.common.io_utils import is_quit_key, open_camera
 from lanzarote_tracker.common.log import get_logger, setup_logging
@@ -53,20 +54,50 @@ def _scripts_on_path() -> None:
         sys.path.insert(0, folder)
 
 
-def latest_clip(config: AppConfig) -> Optional[Path]:
-    """Devuelve el clip grabado mas reciente.
+#: Etiquetas de orientacion en las que SI se ve un avion que llega o sale.
+#: Son las unicas sobre las que el sistema tiene algo que enseñar.
+WORTH_SHOWING = ("front", "back")
+
+
+def default_clip(config: AppConfig) -> Optional[Path]:
+    """Elige el clip sobre el que trabajar cuando no se dice cual.
+
+    NO ES EL MAS RECIENTE SIN MAS, y eso fue un error. De los 191 clips
+    grabados, 25 no tienen avion y 63 lo tienen solo rodando de perfil: casi la
+    mitad no enseñan ni un aterrizaje ni un despegue. Cogiendo el ultimo salia
+    uno de esos casi la mitad de las veces, y el sistema parecia roto cuando
+    estaba haciendo lo correcto.
+
+    Se coge el mas reciente de los que estan etiquetados de frente o de
+    espaldas. Si no hay etiquetas todavia, se vuelve al mas reciente a secas,
+    que es lo unico que se puede saber entonces.
 
     Args:
         config: Configuracion de la aplicacion.
 
     Returns:
-        La ruta del clip mas nuevo, o None si no hay ninguno.
+        La ruta del clip elegido, o None si no hay ninguno.
     """
     folder = Path(config.paths.clips)
     if not folder.is_dir():
         return None
     clips = sorted(folder.glob(f"*{config.capture.clip_extension}"))
-    return clips[-1] if clips else None
+    if not clips:
+        return None
+
+    labels = load_labels(config.paths, config.classification)
+    worth = [
+        clip
+        for clip in clips
+        if clip.stem in labels and labels[clip.stem].label in WORTH_SHOWING
+    ]
+    if worth:
+        return worth[-1]
+    _logger.warning(
+        "Ningun clip esta etiquetado de frente o de espaldas, asi que se coge "
+        "el mas reciente: puede que no tenga avion."
+    )
+    return clips[-1]
 
 
 def describe_sequence(config: AppConfig) -> str:
@@ -300,7 +331,7 @@ def main() -> int:
     if args.live:
         return run_on_stream(config, args.save_video, show)
 
-    clip = args.clip or latest_clip(config)
+    clip = args.clip or default_clip(config)
     if clip is None:
         _logger.error(
             "No hay clips en %s. Graba alguno con "

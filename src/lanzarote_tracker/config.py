@@ -763,6 +763,11 @@ class VisualizationConfig:
     fps_margin: Tuple[int, int] = (200, 16)
     #: Fotogramas de la media movil del contador de FPS.
     fps_window: int = 30
+    #: Ancho maximo con el que se MUESTRA el video en la ventana. El proceso
+    #: sigue usando el fotograma entero: esto solo abarata el `cv2.imshow`,
+    #: que con 1920x1080 cuesta bastante y no aporta nada en una ventana de
+    #: 1280.
+    display_max_width: int = 1280
     #: El video de entrega debe llevar el FPS incrustado.
     draw_fps: bool = True
 

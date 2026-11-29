@@ -19,6 +19,7 @@ Uso::
 from __future__ import annotations
 
 import argparse
+import time
 from dataclasses import replace
 from pathlib import Path
 from typing import Optional, Tuple
@@ -62,6 +63,51 @@ PHASE_TEXT = {
     FlightPhase.UNKNOWN: "",
 }
 TRACKING_COLOR = (0, 200, 255)
+
+
+def frames_behind(index: int, elapsed: float, fps: float) -> int:
+    """Cuantos fotogramas hay que saltar para ir a la velocidad real del clip.
+
+    POR QUE HACE FALTA SALTAR. Los clips son 1080p a 60 fps y el sistema
+    procesa unos 26: mirandolos fotograma a fotograma se ven a menos de la
+    mitad de velocidad, un clip de 60 s tarda dos minutos y medio y parece que
+    el sistema va mal cuando lo que pasa es que el clip va sobrado.
+
+    Args:
+        index: Fotogramas del clip consumidos hasta ahora.
+        elapsed: Segundos transcurridos desde que empezo la reproduccion.
+        fps: Fotogramas por segundo reales del clip.
+
+    Returns:
+        Cuantos fotogramas sobran por delante, o 0 si se va al dia o por
+        detras de lo que tocaria.
+    """
+    if fps <= 0:
+        return 0
+    due = int(elapsed * fps)
+    return max(due - index, 0)
+
+
+def fit_to_width(image: Image, config: AppConfig) -> Image:
+    """Reduce el fotograma para mostrarlo, si es mas ancho de la cuenta.
+
+    El proceso sigue usando el fotograma ENTERO: esto solo abarata el
+    `cv2.imshow`, que con 1920x1080 cuesta bastante y no aporta nada en una
+    ventana de 1280.
+
+    Args:
+        image: Fotograma anotado.
+        config: Configuracion de la aplicacion.
+
+    Returns:
+        El fotograma tal cual, o reducido si hacia falta.
+    """
+    limit = config.visualization.display_max_width
+    if image.shape[1] <= limit:
+        return image
+    scale = limit / float(image.shape[1])
+    height = max(int(round(image.shape[0] * scale)), 1)
+    return cv2.resize(image, (limit, height), interpolation=cv2.INTER_AREA)
 
 
 def find_flight(
@@ -187,7 +233,13 @@ def classify(
     return decider.update(orientation)
 
 
-def run(config: AppConfig, clip_path: Path, save_video: bool, show: bool) -> int:
+def run(
+    config: AppConfig,
+    clip_path: Path,
+    save_video: bool,
+    show: bool,
+    realtime: bool = True,
+) -> int:
     """Ejecuta el sistema propuesto sobre un clip grabado.
 
     Args:
@@ -255,15 +307,36 @@ def run(config: AppConfig, clip_path: Path, save_video: bool, show: bool) -> int
         cv2.namedWindow(window_name, cv2.WINDOW_NORMAL)
         cv2.resizeWindow(window_name, 1280, 720)
 
+    # REPRODUCCION A VELOCIDAD REAL. Los clips son 1080p a 60 fps y el sistema
+    # procesa unos 26, asi que mirandolos fotograma a fotograma se ven a menos
+    # de la mitad de velocidad: un clip de 60 s tarda dos minutos y medio y
+    # parece que va mal. Cuando hay ventana se salta lo que no da tiempo a
+    # procesar --con `grab()`, que no descomprime a BGR-- y el clip se ve a su
+    # velocidad. Escribiendo video NO se salta nada: ahi interesa el pase
+    # completo, y la velocidad da igual porque no lo esta mirando nadie.
+    pacing = realtime and show and not save_video
+    started = time.monotonic()
+    skipped = 0
+
     detections = 0
     tracked = 0
     lost = 0
+    index = 0
     settled = FlightPhase.UNKNOWN
     try:
         while True:
+            if pacing:
+                behind = frames_behind(index, time.monotonic() - started, fps)
+                for _ in range(behind):
+                    if not capture.grab():
+                        break
+                    index += 1
+                    skipped += 1
+
             ok, frame = capture.read()
             if not ok:
                 break
+            index += 1
 
             state = manager.update(frame, recorder=recorder)
             if state.bbox is None:
@@ -309,7 +382,7 @@ def run(config: AppConfig, clip_path: Path, save_video: bool, show: bool) -> int
             if writer is not None:
                 writer.write(annotated)
             if show:
-                cv2.imshow(window_name, annotated)
+                cv2.imshow(window_name, fit_to_width(annotated, config))
                 if is_quit_key(cv2.waitKey(1) & 0xFF, config.camera.quit_keys):
                     break
     except KeyboardInterrupt:
@@ -322,6 +395,13 @@ def run(config: AppConfig, clip_path: Path, save_video: bool, show: bool) -> int
 
     recorder.save_all()
     processed = detections + tracked + lost
+    if skipped:
+        _logger.info(
+            "%d fotogramas saltados para ir a la velocidad real del clip "
+            "(%.0f fps). Con --no-realtime se procesan todos.",
+            skipped,
+            fps,
+        )
     if processed:
         _logger.info(
             "%d fotogramas: %d%% deteccion, %d%% seguimiento, %d%% sin avion.",
@@ -381,6 +461,14 @@ def main() -> int:
         help="No abrir ventana. Util junto a --save-video.",
     )
     parser.add_argument(
+        "--no-realtime",
+        action="store_true",
+        help=(
+            "Procesar TODOS los fotogramas en vez de ir a la velocidad real "
+            "del clip. Se ve a camara lenta, pero no se salta ninguno."
+        ),
+    )
+    parser.add_argument(
         "--debug",
         action="store_true",
         help="Guarda la secuencia de transformacion en results/tracker/.",
@@ -396,7 +484,13 @@ def main() -> int:
         ),
         debug=replace(config.debug, enabled=args.debug),
     )
-    return run(config, args.clip, args.save_video, show=not args.no_window)
+    return run(
+        config,
+        args.clip,
+        args.save_video,
+        show=not args.no_window,
+        realtime=not args.no_realtime,
+    )
 
 
 if __name__ == "__main__":

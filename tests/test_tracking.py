@@ -383,3 +383,71 @@ def test_the_state_carries_the_frame_index(
     )
     assert manager.update(textured).frame_index == 0
     assert manager.update(textured).frame_index == 1
+
+
+def test_an_empty_scene_does_not_run_the_detector_every_frame(
+    textured: np.ndarray, config: TrackingConfig
+) -> None:
+    """Sin avion, el detector sigue entrando solo cada K fotogramas.
+
+    ERA UN FALLO REAL, medido el 29/11/2026. No tener caja bastaba para
+    detectar, asi que en un clip sin avion el detector corria en TODOS los
+    fotogramas: un clip de 60 s tardaba 416 s en procesarse, siete veces su
+    propia duracion. Y no es un caso raro: 25 de los 191 clips grabados no
+    tienen avion, y en otros muchos desaparece a ratos.
+
+    Args:
+        textured: Fotograma sintetico con textura.
+        config: Configuracion de seguimiento.
+    """
+    detector = FakeDetector(None)
+    manager = TrackingManager(detector, LucasKanadeTracker(config), config)
+
+    frames = 60
+    for _ in range(frames):
+        manager.update(textured)
+
+    esperadas = frames // config.detect_every_k_frames
+    assert detector.calls <= esperadas + 1
+    assert detector.calls < frames
+
+
+def test_the_first_frame_always_detects(
+    textured: np.ndarray, config: TrackingConfig
+) -> None:
+    """Respetar la cadencia no puede retrasar la primera deteccion.
+
+    Args:
+        textured: Fotograma sintetico con textura.
+        config: Configuracion de seguimiento.
+    """
+    detector = FakeDetector(None)
+    manager = TrackingManager(detector, LucasKanadeTracker(config), config)
+
+    manager.update(textured)
+
+    assert detector.calls == 1
+
+
+def test_after_a_reset_the_next_frame_detects(
+    textured: np.ndarray, config: TrackingConfig
+) -> None:
+    """Tras reiniciar se vuelve a mirar enseguida.
+
+    Lo usa la ampliacion en directo al cerrar un episodio: ahi se quiere
+    empezar de cero, no esperar a que toque por cadencia.
+
+    Args:
+        textured: Fotograma sintetico con textura.
+        config: Configuracion de seguimiento.
+    """
+    detector = FakeDetector(None)
+    manager = TrackingManager(detector, LucasKanadeTracker(config), config)
+    for _ in range(3):
+        manager.update(textured)
+    antes = detector.calls
+
+    manager.reset()
+    manager.update(textured)
+
+    assert detector.calls == antes + 1
