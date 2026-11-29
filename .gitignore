@@ -46,6 +46,14 @@ data/splits/*
 !data/frames/.gitkeep
 !data/annotations/.gitkeep
 !data/splits/.gitkeep
+# Las ETIQUETAS si se versionan. Lo que no se publica son los clips, que pesan
+# y no son nuestros; las etiquetas son trabajo propio, ocupan unos pocos kB y
+# son la verdad de referencia contra la que se mide todo el proyecto: perderlas
+# costaria volver a mirar los 190 clips uno a uno.
+!data/annotations/*.csv
+# Y la division del dataset, para que las metricas del informe se puedan
+# reproducir exactamente.
+!data/splits/*.txt
 
 # --- Modelos entrenados (vocabularios BoW, SVM, pesos) ----------------------
 models/*

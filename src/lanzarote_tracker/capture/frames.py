@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import random
 from pathlib import Path
-from typing import Dict, List, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 import cv2
 
@@ -118,6 +118,7 @@ def extract_all_frames(
 def split_by_clip(
     clip_names: Sequence[str],
     config: ClassificationConfig,
+    labels: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Tuple[str, ...]]:
     """Divide los clips en train, val y test segun las proporciones configuradas.
 
@@ -128,18 +129,29 @@ def split_by_clip(
     suficientes: con pocos clips, el redondeo de las proporciones tiende a
     dejarlos vacios y entonces no se puede medir nada.
 
+    POR QUE HAY QUE PASAR LAS ETIQUETAS. Sin ellas el reparto es al azar, y con
+    clases desiguales eso deja particiones inservibles. Medido sobre el
+    etiquetado real (75 clips de frente y 27 de espaldas), repartir al azar
+    deja en test entre 0 y 7 clips de espaldas segun la semilla: con la semilla
+    2 no queda NINGUNO y entonces el test no mide nada de la clase minoritaria,
+    sin que nada avise. Pasando `labels` se reparte cada clase por separado,
+    asi que las tres particiones conservan la proporcion.
+
     Args:
         clip_names: Nombres de los clips disponibles.
         config: Configuracion de clasificacion, de la que se toman
             `split_ratios` y `random_state`.
+        labels: Etiqueta de cada clip. Si se da, el reparto se estratifica por
+            ella; si no, se reparte al azar.
 
     Returns:
         Un diccionario con las claves "train", "val" y "test" y la tupla de
         nombres de clip de cada particion.
 
     Raises:
-        ValueError: Si las proporciones no suman 1, si alguna es negativa o si
-            hay menos clips que particiones.
+        ValueError: Si las proporciones no suman 1, si alguna es negativa, si
+            hay menos clips que particiones o si alguna clase tiene menos clips
+            que particiones.
     """
     ratios = tuple(config.split_ratios)
     if len(ratios) != len(SPLIT_NAMES):
@@ -159,7 +171,72 @@ def split_by_clip(
             "`python scripts/record_clips.py`."
         )
 
-    random.Random(config.random_state).shuffle(names)
+    if labels is not None:
+        return _stratified_split(names, ratios, labels, config.random_state)
+    return _shuffle_split(names, ratios, config.random_state)
+
+
+def _stratified_split(
+    names: Sequence[str],
+    ratios: Tuple[float, ...],
+    labels: Dict[str, str],
+    seed: int,
+) -> Dict[str, Tuple[str, ...]]:
+    """Reparte cada clase por separado y junta las particiones.
+
+    Args:
+        names: Nombres de los clips, ya sin repetidos.
+        ratios: Proporciones de train, val y test.
+        labels: Etiqueta de cada clip.
+        seed: Semilla del reparto.
+
+    Returns:
+        Las tres particiones, con la proporcion de clases de cada una igual a
+        la del conjunto.
+
+    Raises:
+        ValueError: Si alguna clase tiene menos clips que particiones.
+    """
+    groups: Dict[str, List[str]] = {}
+    for name in names:
+        groups.setdefault(labels.get(name, ""), []).append(name)
+
+    merged: Dict[str, List[str]] = {name: [] for name in SPLIT_NAMES}
+    # Una semilla distinta por clase, pero derivada de la misma: si no, todas
+    # las clases se barajarian igual y el reparto dejaria de ser independiente.
+    for offset, label in enumerate(sorted(groups)):
+        group = groups[label]
+        if len(group) < len(SPLIT_NAMES):
+            raise ValueError(
+                f"La clase {label!r} tiene {len(group)} clips y hacen falta al "
+                f"menos {len(SPLIT_NAMES)} para que este en las tres "
+                "particiones. Etiqueta mas clips con "
+                "`python scripts/label_orientation.py`."
+            )
+        part = _shuffle_split(group, ratios, seed + offset)
+        for name in SPLIT_NAMES:
+            merged[name].extend(part[name])
+
+    return {name: tuple(sorted(merged[name])) for name in SPLIT_NAMES}
+
+
+def _shuffle_split(
+    clip_names: Sequence[str],
+    ratios: Tuple[float, ...],
+    seed: int,
+) -> Dict[str, Tuple[str, ...]]:
+    """Reparte unos clips al azar entre las tres particiones.
+
+    Args:
+        clip_names: Nombres de los clips, ya sin repetidos.
+        ratios: Proporciones de train, val y test.
+        seed: Semilla del reparto.
+
+    Returns:
+        Las tres particiones.
+    """
+    names = list(clip_names)
+    random.Random(seed).shuffle(names)
 
     # Una plaza garantizada para val y test, y el resto por proporciones.
     remaining = list(names)

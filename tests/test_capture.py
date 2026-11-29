@@ -445,3 +445,102 @@ def test_sharing_a_broken_clip_does_not_crash(tmp_path: Path) -> None:
     broken = tmp_path / "roto.mp4"
     broken.write_bytes(b"esto no es un video")
     assert extract_jpeg_frames(broken, tmp_path / "out", frames=4, quality=85) == []
+
+
+# ---------------------------------------------------------------------------
+# Division estratificada: cada clase en las tres particiones
+# ---------------------------------------------------------------------------
+def test_stratifying_makes_the_test_part_stop_depending_on_the_seed(
+    classification_config: ClassificationConfig,
+) -> None:
+    """Sin estratificar, cuanta clase minoritaria hay en test es cuestion de suerte.
+
+    Es el motivo de que `split_by_clip` acepte las etiquetas. Con 75 clips de
+    una clase y 27 de la otra, que es la proporcion del etiquetado real,
+    repartir al azar deja en test desde ninguno hasta siete clips de la clase
+    minoritaria segun la semilla, y nada avisa de que el test no esta midiendo
+    esa clase. Estratificando sale siempre lo mismo.
+
+    Args:
+        classification_config: Configuracion de clasificacion.
+    """
+    labels = {f"clip_{index:03d}": ("front" if index < 75 else "back") for index in range(102)}
+    names = sorted(labels)
+
+    def minority_in_test(stratify: bool, seed: int) -> int:
+        """Cuenta los clips de la clase minoritaria que caen en test.
+
+        Args:
+            stratify: Si se pasan las etiquetas al repartir.
+            seed: Semilla del reparto.
+
+        Returns:
+            El numero de clips "back" en la particion de test.
+        """
+        config = replace(classification_config, random_state=seed)
+        splits = split_by_clip(names, config, labels if stratify else None)
+        return sum(1 for clip in splits["test"] if labels[clip] == "back")
+
+    at_random = {minority_in_test(False, seed) for seed in range(10)}
+    stratified = {minority_in_test(True, seed) for seed in range(10)}
+
+    assert len(stratified) == 1, f"El reparto estratificado deberia ser estable: {stratified}."
+    assert len(at_random) > 1, "El reparto al azar deberia depender de la semilla."
+    assert min(at_random) < min(stratified), (
+        "Al azar hay semillas peores que el reparto estratificado; si no, este "
+        "test ya no esta comprobando nada."
+    )
+
+
+def test_a_stratified_split_keeps_every_class_in_every_part(
+    classification_config: ClassificationConfig,
+) -> None:
+    """Con las etiquetas, las tres particiones conservan las dos clases.
+
+    Args:
+        classification_config: Configuracion de clasificacion.
+    """
+    labels = {f"clip_{index:03d}": ("front" if index < 75 else "back") for index in range(102)}
+    names = sorted(labels)
+
+    for seed in range(10):
+        config = replace(classification_config, random_state=seed)
+        splits = split_by_clip(names, config, labels)
+        for part in ("train", "val", "test"):
+            present = {labels[clip] for clip in splits[part]}
+            assert present == {"front", "back"}, f"{part} con la semilla {seed}: {present}"
+
+
+def test_a_stratified_split_uses_every_clip_once(
+    classification_config: ClassificationConfig,
+) -> None:
+    """Ningun clip se pierde ni cae en dos particiones.
+
+    Que un clip cayera en train y en test a la vez inflaria las metricas sin
+    que se notara, que es justo lo que la division por clips quiere evitar.
+
+    Args:
+        classification_config: Configuracion de clasificacion.
+    """
+    labels = {f"clip_{index:03d}": ("front" if index % 3 else "back") for index in range(40)}
+    names = sorted(labels)
+
+    splits = split_by_clip(names, classification_config, labels)
+    placed = [clip for part in splits.values() for clip in part]
+
+    assert sorted(placed) == names
+    assert len(placed) == len(set(placed))
+
+
+def test_a_class_with_too_few_clips_is_reported(
+    classification_config: ClassificationConfig,
+) -> None:
+    """Una clase que no llega a las tres particiones se avisa por su nombre.
+
+    Args:
+        classification_config: Configuracion de clasificacion.
+    """
+    labels = {f"clip_{index:03d}": ("front" if index < 20 else "back") for index in range(22)}
+
+    with pytest.raises(ValueError, match="'back'"):
+        split_by_clip(sorted(labels), classification_config, labels)
