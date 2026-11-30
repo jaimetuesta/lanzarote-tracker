@@ -29,7 +29,7 @@ import numpy as np
 
 from lanzarote_tracker.common.io_utils import write_image
 from lanzarote_tracker.common.log import get_logger, setup_logging
-from lanzarote_tracker.config import AppConfig, get_config
+from lanzarote_tracker.config import get_config
 from lanzarote_tracker.detection.base import Detection, PlaneDetector
 from lanzarote_tracker.detection.factory import create_detector
 

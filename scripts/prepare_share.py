@@ -30,7 +30,7 @@ from __future__ import annotations
 import argparse
 import shutil
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import List, Tuple
 
 import cv2
 

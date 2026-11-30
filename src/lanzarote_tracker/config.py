@@ -851,34 +851,19 @@ class LiveConfig:
     # --- Colchon de reproduccion ---------------------------------------------
     #: Segundos que se va POR DETRAS del ultimo fotograma recibido.
     #:
-    #: POR QUE SE RETRASA A PROPOSITO, MEDIDO EL 29/11/2026. YouTube no entrega
-    #: el directo de forma continua, sino a RAFAGAS: el 99 % de las lecturas
-    #: vuelven en menos de 5 ms --se esta vaciando un segmento ya descargado--
-    #: y trece de ellas, en un minuto, tardan mas de 100 ms y suman 52 de los
-    #: 60 segundos. Llegan unos 300 fotogramas de golpe y luego no hay nada
-    #: durante unos 4,6 s.
+    #: YouTube entrega el directo a rafagas: unos 300 fotogramas de golpe y
+    #: luego hasta 4,6 s sin nada. Guardando unos segundos y reproduciendo con
+    #: retraso, los huecos se rellenan y la imagen va seguida, que es lo que
+    #: hace cualquier reproductor de video por internet. Seis cubre el peor
+    #: hueco medido; con cuatro, una pasada se quedo seca.
     #:
-    #: Enseñando los fotogramas segun llegan, eso se ve como lo que es: un
-    #: tiron de camara lenta y despues un salto. Guardando unos segundos y
-    #: reproduciendo con ese retraso, los huecos entre rafagas se rellenan con
-    #: lo que ya hay guardado y la imagen va seguida. Es lo que hace cualquier
-    #: reproductor de video por internet, y por eso todos van con retraso.
-    #:
-    #: SEIS Y NO CUATRO, medido el 29/11/2026: el hueco mas largo entre
-    #: rafagas fue de 4,6 s, y con 4 s de colchon una pasada se quedo seca
-    #: --cayo a 0,6 s y el video dio un salto de 5,6 s--. Seis cubre el peor
-    #: caso medido con margen.
-    #:
-    #: Cuesta memoria en proporcion: `(display_delay_seconds + 1) * buffer_fps`
-    #: fotogramas, que a 720p son 2,8 MB cada uno. Con 6 s y 12 fps son unos
-    #: 230 MB.
+    #: Cuesta `(display_delay_seconds + 1) * buffer_fps` fotogramas en memoria,
+    #: unos 230 MB a 720p.
     display_delay_seconds: float = 6.0
     #: Fotogramas por segundo que se guardan del directo. El resto se descarta
-    #: SIN descomprimir --con `grab()` en vez de `read()`--, asi que ademas de
-    #: memoria ahorra CPU del hilo lector.
-    #:
-    #: No tiene sentido guardar mas de los que se pueden procesar: medido, el
-    #: sistema entero va a unos 11 por segundo con todo encendido.
+    #: SIN descomprimir (`grab()` en vez de `read()`), lo que ahorra memoria y
+    #: CPU del lector. No tiene sentido guardar mas de los que se pueden
+    #: procesar: el sistema entero va a unos 11 por segundo.
     buffer_fps: float = 12.0
     #: Segundos de tiempo DEL STREAM que pueden faltar entre dos fotogramas
     #: guardados antes de dar por rota la continuidad y volver a sincronizar.
@@ -887,13 +872,10 @@ class LiveConfig:
 
     #: Segundos que el bucle principal espera a que entre un fotograma nuevo.
     #:
-    #: SE ESPERA, NO SE SONDEA. La primera version daba vueltas con
-    #: `time.sleep(0.005)`, y en Windows la resolucion del temporizador hace
-    #: que eso duerma unos 15 ms: medido el 29/11/2026, el bucle se iba 210 ms
-    #: por fotograma esperando, mas que todo el trabajo junto, y era PEOR
-    #: cuanto mas rapido fuera el proceso, porque llegaba antes a sondear.
-    #: Ahora el hilo lector avisa y el bucle despierta en cuanto hay fotograma;
-    #: este plazo solo sirve para volver a mirar si el stream se ha cortado.
+    #: SE ESPERA, NO SE SONDEA: en Windows un `time.sleep(0.005)` duerme unos
+    #: 15 ms, y sondear se comia 210 ms por fotograma, mas que todo el trabajo
+    #: junto. El hilo lector avisa, y este plazo solo sirve para volver a mirar
+    #: si el stream se ha cortado.
     frame_wait_seconds: float = 0.5
 
     # --- Episodios -----------------------------------------------------------
@@ -980,13 +962,10 @@ class LiveConfig:
     # --- Lectura del directo -------------------------------------------------
     #: Altura maxima que se le pide a yt-dlp PARA EL DIRECTO.
     #:
-    #: 720 Y NO 1080, MEDIDO EL 29/11/2026. El directo se emite en 1080p a 60
-    #: fps, y decodificarlo entero cuesta 9,5 ms por fotograma: el hilo lector
-    #: se come el 57 % de un nucleo sin parar, aunque se tire el 94 % de lo que
-    #: lee. Con la CPU asi de cargada, TODAS las etapas del pipeline iban tres
-    #: veces mas lentas que sobre un clip (125 ms por fotograma frente a 43).
-    #: A 720p la lectura baja a 3,7 ms y el hilo al 22 %, y ademas la mitad de
-    #: pixeles abarata la deteccion, el HUD, los recortes y la escritura.
+    #: 720 y no 1080: el directo se emite a 1080p60 y decodificarlo entero
+    #: cuesta 9,5 ms por fotograma, el 57 % de un nucleo sin parar. Con la CPU
+    #: asi de cargada TODAS las etapas iban tres veces mas lentas que sobre un
+    #: clip; a 720p el computo baja de 125 a 57 ms por fotograma.
     #:
     #: Esto NO cambia el sistema base: los clips se siguen grabando con
     #: `CaptureConfig.max_height` (1080), que es la resolucion con la que estan
@@ -998,22 +977,16 @@ class LiveConfig:
     window_size: Tuple[int, int] = (1280, 720)
     #: FPS con los que se escribe el video anotado del directo.
     #:
-    #: EL VIDEO SE ESCRIBE CONTRA EL RELOJ, NO CONTRA LOS FOTOGRAMAS. El ritmo
-    #: de proceso no es constante ni se puede saber de antemano: entre
-    #: detecciones solo corre el flujo optico, y ademas el filtro de aviones
-    #: parados cuesta mas cuando hay avion. Medido el 29/11/2026, una pasada
-    #: empezo a 5,9 FPS y acabo a 3,3. Los dos intentos de adivinar el ritmo
-    #: fallaron: midiendo los primeros fotogramas el video salio a 50,6 FPS y
-    #: midiendo desde el arranque del bucle, a 1,0. Asi que no se adivina:
-    #: cada fotograma anotado se repite o se descarta hasta cuadrar con el
-    #: tiempo real transcurrido, y entonces el video dura lo que duro la
-    #: sesion, pase lo que pase con el ritmo.
+    #: EL VIDEO SE ESCRIBE CONTRA EL RELOJ: cada fotograma se repite o se
+    #: descarta hasta cuadrar con el tiempo real, asi que dura lo que duro la
+    #: sesion. Adivinar el ritmo no vale, porque no es constante --una pasada
+    #: empezo a 5,9 FPS y acabo a 3,3-- y los dos intentos de medirlo salieron
+    #: por lados opuestos: 50,6 FPS uno y 1,0 el otro.
     output_fps: float = 8.0
     #: Hueco mas grande, en segundos, que se rellena repitiendo el fotograma.
-    #: Un paron mayor se salta, y el video da un salto en vez de llenarse de
-    #: copias. Va en SEGUNDOS y no en numero de copias a proposito: el tope en
-    #: copias se quedaba corto en cuanto el detector tardaba mas de un segundo,
-    #: y el video salia a la mitad de duracion sin que nada avisara.
+    #: Un paron mayor se salta. Va en SEGUNDOS y no en numero de copias: el
+    #: tope en copias se quedaba corto en cuanto el detector tardaba mas de un
+    #: segundo, y el video salia a la mitad de duracion sin avisar.
     max_catch_up_seconds: float = 4.0
     #: Segundos entre lineas de estado en el log.
     status_every_seconds: float = 30.0

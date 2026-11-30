@@ -27,7 +27,7 @@ cordura, pero no cual es cual en la imagen.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import List, Optional, Sequence
+from typing import Optional, Sequence
 
 import numpy as np
 

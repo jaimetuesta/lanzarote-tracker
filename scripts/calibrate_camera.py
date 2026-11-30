@@ -28,7 +28,6 @@ from lanzarote_tracker.calibration.calibrate import (
     run_calibration,
 )
 from lanzarote_tracker.calibration.chessboard import (
-    build_object_points,
     collect_corners,
     detect_pattern_size,
     parse_pattern_size,

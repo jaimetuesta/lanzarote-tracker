@@ -24,7 +24,7 @@ DOS DECISIONES QUE IMPORTAN CON ESTA CAMARA:
 
 from __future__ import annotations
 
-from typing import Optional, Tuple
+from typing import Optional
 
 import cv2
 import numpy as np

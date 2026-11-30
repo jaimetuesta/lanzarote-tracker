@@ -16,7 +16,6 @@ import random
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
-import cv2
 
 from lanzarote_tracker.common.io_utils import open_video, write_image
 from lanzarote_tracker.common.log import get_logger
