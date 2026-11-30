@@ -501,3 +501,105 @@ def test_the_fps_avoids_the_stream_overlays(visualization: VisualizationConfig) 
         assert not _overlaps(box, tuple(region)), (
             f"El FPS {box} cae sobre el rotulo del directo {region}."
         )
+
+
+# ---------------------------------------------------------------------------
+# La capa de informacion se ajusta al tamano del fotograma
+# ---------------------------------------------------------------------------
+from lanzarote_tracker.visualization.hud import REFERENCE_HEIGHT, scaled_for  # noqa: E402
+
+
+def test_at_the_reference_size_nothing_is_touched() -> None:
+    """A 1080p las medidas son las de la configuracion, tal cual."""
+    config = get_config().visualization
+    frame = np.zeros((REFERENCE_HEIGHT, 1920, 3), dtype=np.uint8)
+
+    assert scaled_for(frame, config) is config
+
+
+def test_a_smaller_frame_gets_a_smaller_card() -> None:
+    """A 720p la ficha encoge en la misma proporcion.
+
+    ES UN FALLO QUE SE VIO EN PANTALLA: las medidas estan en pixeles y se
+    eligieron mirando los clips, que son 1080p. Al pedir el directo a 720p la
+    misma ficha pasaba a ocupar el 30 % del alto en vez del 20 %.
+    """
+    config = get_config().visualization
+    frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+
+    ajustada = scaled_for(frame, config)
+
+    factor = 720 / REFERENCE_HEIGHT
+    assert ajustada.font_scale == pytest.approx(config.font_scale * factor)
+    assert ajustada.card_line_height == round(config.card_line_height * factor)
+    assert ajustada.card_margin == round(config.card_margin * factor)
+
+
+def test_the_card_keeps_the_same_share_of_the_frame() -> None:
+    """La ficha ocupa la misma proporcion a 1080p y a 720p.
+
+    Es lo que se quiere de verdad: que se vea igual de grande, no que tenga
+    los mismos pixeles.
+    """
+    from lanzarote_tracker.visualization.info_card import card_size
+
+    config = get_config()
+    info = FlightInfo(
+        callsign="EIN7MR",
+        airline="Aer Lingus",
+        registration="EI-NSB",
+        aircraft_model="Airbus A320neo",
+        origin="ACE (Lanzarote Island)",
+        destination="DUB (Dublin)",
+    )
+
+    proporciones = []
+    for height, width in ((1080, 1920), (720, 1280)):
+        frame = np.zeros((height, width, 3), dtype=np.uint8)
+        ajustada = scaled_for(frame, config.visualization)
+        _, alto = card_size(info, ajustada, config.identification)
+        proporciones.append(alto / height)
+
+    assert proporciones[0] == pytest.approx(proporciones[1], abs=0.02)
+
+
+def test_nothing_shrinks_to_zero() -> None:
+    """Con un fotograma diminuto las medidas no llegan a cero.
+
+    Un grosor de linea de cero no dibuja nada, y una fuente de cero revienta.
+    """
+    config = get_config().visualization
+    frame = np.zeros((90, 160, 3), dtype=np.uint8)
+
+    ajustada = scaled_for(frame, config)
+
+    assert ajustada.card_line_height >= 1
+    assert ajustada.box_thickness >= 1
+    assert ajustada.font_thickness >= 1
+    assert ajustada.font_scale > 0
+
+
+def test_the_card_fits_inside_a_720p_frame() -> None:
+    """A 720p la ficha entera cabe dentro del fotograma."""
+    from lanzarote_tracker.visualization.info_card import anchor_origin, card_size
+
+    config = get_config()
+    info = FlightInfo(
+        callsign="EIN7MR",
+        airline="Aer Lingus",
+        registration="EI-NSB",
+        aircraft_model="Airbus A320neo",
+        origin="ACE (Lanzarote Island)",
+        destination="DUB (Dublin)",
+    )
+    frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+    ajustada = scaled_for(frame, config.visualization)
+
+    ancho, alto = card_size(info, ajustada, config.identification)
+    x, y = anchor_origin(
+        ajustada.card_anchor, frame.shape, (ancho, alto), ajustada.card_margin
+    )
+
+    assert x >= 0 and y >= 0
+    assert x + ancho <= frame.shape[1]
+    assert y + alto <= frame.shape[0]

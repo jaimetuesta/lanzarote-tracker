@@ -202,6 +202,12 @@ No las reabras sin que te lo pidan.
   historial de alturas ADS-B y sirve de **etiqueta de referencia** para entrenar y medir
   el clasificador de visión. Usar la segunda para rellenar la primera sería evaluar el
   sistema contra sí mismo.
+- **La capa de informacion SE ESCALA con el fotograma** (`hud.scaled_for`, 29/11/2026).
+  Las medidas de la ficha, la fuente y los márgenes están en **píxeles** y se eligieron
+  mirando los clips, que son 1080p. En cuanto el directo pasó a pedirse a 720p, la misma
+  ficha ocupaba el **30 % del alto** en vez del 20 %. Se escala con `altura / 1080`, así
+  que se ve igual de grande en proporción a cualquier resolución. Si algún día se añade
+  otra medida en píxeles a `VisualizationConfig`, hay que añadirla también ahí.
 - **La ficha solo lleva datos fijos**: modelo, matrícula, origen, destino. **Nunca**
   altura, velocidad ni posición.
 - **Las etiquetas se ponen A MANO (decidido el 29/11/2026), una por clip.** No se

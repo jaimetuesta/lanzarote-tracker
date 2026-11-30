@@ -9,6 +9,8 @@ entrega tiene que llevarlo incrustado y visible.
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from typing import Optional, Tuple
 
 import cv2
@@ -36,6 +38,47 @@ STATE_COLORS = {
 }
 #: Color de un aviso puntual, en BGR.
 NOTICE_COLOR: Color = (0, 165, 255)
+
+
+#: Altura de fotograma para la que estan pensadas las medidas en pixeles de
+#: `VisualizationConfig`: la del material grabado, 1080p.
+REFERENCE_HEIGHT = 1080
+
+
+def scaled_for(frame: Image, config: VisualizationConfig) -> VisualizationConfig:
+    """Ajusta las medidas de la capa de informacion al tamano del fotograma.
+
+    POR QUE HACE FALTA, VISTO EL 29/11/2026. Las medidas de la ficha, de la
+    fuente y de los margenes estan en PIXELES, y se eligieron mirando los
+    clips, que son 1080p. En cuanto el directo paso a pedirse a 720p, la misma
+    ficha ocupaba el 30 % del alto del fotograma en vez del 20 %: no es que se
+    rompiera, es que estaba dibujada para otro tamano. Escalando con la altura,
+    la capa se ve igual de grande en proporcion a cualquier resolucion.
+
+    Args:
+        frame: Fotograma sobre el que se va a dibujar.
+        config: Configuracion de visualizacion, en medidas de 1080p.
+
+    Returns:
+        La configuracion con las medidas en pixeles ajustadas. Si el fotograma
+        ya es de 1080 de alto se devuelve la misma, sin tocar.
+    """
+    factor = frame.shape[0] / float(REFERENCE_HEIGHT)
+    if abs(factor - 1.0) < 1e-6:
+        return config
+    return replace(
+        config,
+        font_scale=config.font_scale * factor,
+        font_thickness=max(int(round(config.font_thickness * factor)), 1),
+        box_thickness=max(int(round(config.box_thickness * factor)), 1),
+        card_margin=max(int(round(config.card_margin * factor)), 1),
+        card_width=max(int(round(config.card_width * factor)), 1),
+        card_line_height=max(int(round(config.card_line_height * factor)), 1),
+        fps_margin=(
+            max(int(round(config.fps_margin[0] * factor)), 0),
+            max(int(round(config.fps_margin[1] * factor)), 0),
+        ),
+    )
 
 
 def draw_hud(
@@ -67,7 +110,7 @@ def draw_hud(
     Returns:
         Una copia del fotograma con toda la capa de informacion dibujada.
     """
-    visualization = visualization or VisualizationConfig()
+    visualization = scaled_for(frame, visualization or VisualizationConfig())
     annotated = frame
 
     if bbox is not None:
