@@ -671,12 +671,24 @@ class IdentificationConfig:
     runway_margin_m: int = 75
     #: Velocidad vertical minima, en pies por minuto, para deducir si sube o baja.
     min_vertical_rate_fpm: int = 300
-    #: Extremos de la pista 03/21 de GCRR, como ((lat, lon), (lat, lon)).
-    #: TODO: rellenar con los umbrales reales de la pista (estan en runways.csv
-    #: de OurAirports, que no venia en el material de Jaime). Mientras sea None,
-    #: un avion en tierra solo cuenta como "en pista" si va a mas de
-    #: `min_ground_speed_kt`, que es mas impreciso.
-    runway_endpoints: Optional[Tuple[Tuple[float, float], Tuple[float, float]]] = None
+    #: Umbrales de la pista 03/21 de GCRR, como ((lat, lon) de la 03,
+    #: (lat, lon) de la 21). Salen de `runways.csv` de OurAirports, la misma
+    #: fuente que `assets/data/airports.csv`: fila `airport_ident = GCRR`,
+    #: columnas `le_*` para la 03 y `he_*` para la 21.
+    #:
+    #: COMPROBADO: la distancia entre los dos puntos sale 2.409 m y la pista
+    #: mide 7.874 ft = 2.400 m, y su punto medio cae a 54 m del centro del
+    #: aeropuerto que ya habia configurado. Si alguien los cambia y esas dos
+    #: cuentas dejan de cuadrar, es que se han metido mal.
+    #:
+    #: Con esto, `is_on_runway` mide la distancia real al eje. Mientras estuvo
+    #: en None, un avion en tierra solo contaba como "en pista" si iba a mas de
+    #: `min_ground_speed_kt` (30 nudos), lo que dejaba fuera a los que esperan
+    #: PARADOS en cabecera, que son justo salidas a punto de despegar.
+    runway_endpoints: Optional[Tuple[Tuple[float, float], Tuple[float, float]]] = (
+        (28.935801, -13.6108),
+        (28.955099, -13.5996),
+    )
 
     # --- Ritmo del seguimiento en vivo ---------------------------------------
     #: Segundos entre consultas de la zona del aeropuerto.

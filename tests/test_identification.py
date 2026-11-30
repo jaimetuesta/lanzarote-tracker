@@ -135,12 +135,44 @@ def test_high_altitude_is_a_passing_flight(config: IdentificationConfig) -> None
     assert is_on_runway({"alt_baro": config.max_altitude_ft + 1}, config) is False
 
 
-def test_slow_aircraft_on_ground_is_not_on_runway(
+def test_without_runway_coordinates_a_slow_aircraft_is_taken_as_parked(
     config: IdentificationConfig,
 ) -> None:
-    """Sin coordenadas de pista, un avion lento en tierra se da por aparcado."""
-    assert config.runway_endpoints is None
-    assert is_on_runway({"alt_baro": "ground", "gs": 10}, config) is False
+    """Sin umbrales configurados solo queda mirar la velocidad.
+
+    Es el criterio de respaldo, y es impreciso a proposito: deja fuera a los
+    aviones que esperan PARADOS en cabecera, que son salidas a punto de
+    despegar. Por eso se configuraron los umbrales en cuanto se tuvieron.
+
+    Args:
+        config: Configuracion de identificacion.
+    """
+    from dataclasses import replace as _replace
+
+    sin_pista = _replace(config, runway_endpoints=None)
+
+    assert is_on_runway({"alt_baro": "ground", "gs": 10}, sin_pista) is False
+
+
+def test_with_runway_coordinates_the_position_decides(
+    config: IdentificationConfig,
+) -> None:
+    """Con umbrales, manda donde esta y no lo deprisa que va.
+
+    Args:
+        config: Configuracion de identificacion.
+    """
+    (lat1, lon1), (lat2, lon2) = config.runway_endpoints
+    en_pista = {
+        "alt_baro": "ground",
+        "gs": 10,
+        "lat": (lat1 + lat2) / 2,
+        "lon": (lon1 + lon2) / 2,
+    }
+    en_el_muelle = {"alt_baro": "ground", "gs": 10, "lat": lat1 + 0.01, "lon": lon1 + 0.01}
+
+    assert is_on_runway(en_pista, config) is True
+    assert is_on_runway(en_el_muelle, config) is False
 
 
 def test_fast_aircraft_on_ground_is_on_runway(config: IdentificationConfig) -> None:
@@ -834,3 +866,85 @@ def test_a_taxiing_aircraft_counts_as_moving(config) -> None:
 
     assert rodando.is_moving(config)
     assert not aparcado.is_moving(config)
+
+
+# ---------------------------------------------------------------------------
+# Umbrales de la pista
+# ---------------------------------------------------------------------------
+def test_the_runway_thresholds_match_the_published_length(config) -> None:
+    """La distancia entre los dos umbrales es el largo declarado de la pista.
+
+    Es la comprobacion que caza un cero de menos o dos columnas cambiadas al
+    copiarlos de `runways.csv`: la 03/21 de GCRR mide 7.874 ft.
+
+    Args:
+        config: Configuracion de identificacion.
+    """
+    import math
+
+    assert config.runway_endpoints is not None
+    (lat1, lon1), (lat2, lon2) = config.runway_endpoints
+    largo = math.hypot(
+        (lat2 - lat1) * 111320,
+        (lon2 - lon1) * math.cos(math.radians(lat1)) * 111320,
+    )
+
+    assert largo == pytest.approx(7874 * 0.3048, rel=0.02)
+
+
+def test_the_runway_sits_at_the_airport(config) -> None:
+    """El punto medio de la pista cae donde esta el aeropuerto.
+
+    Caza que se hayan metido los umbrales de OTRO aeropuerto.
+
+    Args:
+        config: Configuracion de identificacion.
+    """
+    import math
+
+    (lat1, lon1), (lat2, lon2) = config.runway_endpoints
+    medio_lat, medio_lon = (lat1 + lat2) / 2, (lon1 + lon2) / 2
+    separacion = math.hypot(
+        (medio_lat - config.airport_lat) * 111320,
+        (medio_lon - config.airport_lon) * math.cos(math.radians(medio_lat)) * 111320,
+    )
+
+    assert separacion < 200
+
+
+def test_an_aircraft_stopped_on_the_threshold_counts_as_on_the_runway(config) -> None:
+    """Un avion PARADO en cabecera esta operando: es una salida esperando.
+
+    Mientras no hubo umbrales configurados, `is_on_runway` solo miraba la
+    velocidad y estos se quedaban fuera, que es justo perder las salidas.
+
+    Args:
+        config: Configuracion de identificacion.
+    """
+    from lanzarote_tracker.identification.movement import is_on_runway
+
+    (lat1, lon1), (lat2, lon2) = config.runway_endpoints
+    parado = {
+        "hex": "abc",
+        "flight": "EXS6H",
+        "alt_baro": 0,
+        "gs": 0.0,
+        "lat": (lat1 + lat2) / 2,
+        "lon": (lon1 + lon2) / 2,
+    }
+
+    assert is_on_runway(parado, config)
+
+
+def test_an_aircraft_parked_away_from_the_runway_does_not_count(config) -> None:
+    """Uno aparcado en el muelle no esta operando.
+
+    Args:
+        config: Configuracion de identificacion.
+    """
+    from lanzarote_tracker.identification.movement import is_on_runway
+
+    (lat1, lon1), _ = config.runway_endpoints
+    lejos = {"hex": "abc", "flight": "OTRO", "alt_baro": 0, "gs": 0.0, "lat": lat1 + 0.01, "lon": lon1 + 0.01}
+
+    assert not is_on_runway(lejos, config)

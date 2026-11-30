@@ -196,6 +196,16 @@ No las reabras sin que te lo pidan.
   significaría que la orientación no predice el movimiento con una cabecera fija —y
   entonces habría que saber qué cabecera estaba en uso en CADA clip, no fijarla en la
   configuración. Hacen falta 10 clips de cada orientación para que dé veredicto.
+- **Los umbrales de la pista YA ESTÁN puestos** (30/11/2026): `runway_endpoints` sale de
+  `runways.csv` de OurAirports, fila `GCRR`, columnas `le_*` (cabecera 03) y `he_*`
+  (cabecera 21). Comprobado: la distancia entre los dos puntos da 2.409 m y la pista
+  mide 7.874 ft = 2.400 m, y el punto medio cae a 54 m del centro del aeropuerto. Hay
+  dos tests que fijan esas dos cuentas, porque son lo que caza un cero de menos o dos
+  columnas cambiadas.
+  **Cambia el comportamiento de `is_on_runway`:** ahora manda la distancia al eje y no
+  la velocidad, así que un avión **parado en cabecera** cuenta como operando. Antes no,
+  y eso perdía justo las salidas a punto de despegar. El criterio por velocidad se
+  conserva como respaldo para cuando no hay umbrales.
 - **PRIMER CONTRASTE DE LA TABLA (30/11/2026): 5 aciertos de 7, SIN VEREDICTO.** El
   movimiento de 10 clips salió del rótulo del propio directo, que da la ruta: `ACE→X` es
   una salida y `X→ACE` una llegada. Es una fuente objetiva y gratis, mejor que el ojo, y
