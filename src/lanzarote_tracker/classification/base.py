@@ -9,7 +9,10 @@ Backends:
 
 - ``bow``: bolsa de palabras SIFT + K-means + SVM (Practica 5, apartado A). ES
   LA LINEA BASE y la alternativa clasica.
-- ``cnn``: CNN propia. OPCIONAL y PENDIENTE DE APROBACION DEL PROFESOR.
+- ``cnn``: CNN propia. OPCIONAL y sin implementar. El profesor aprobo el uso
+  de deep learning el 20/11/2026, pero `bow` sigue siendo el backend por
+  defecto y la linea base: antes de cambiar hay que medir la CNN contra sus
+  numeros, y con los MISMOS pliegues de `scripts/cross_validate.py`.
 """
 
 from __future__ import annotations
