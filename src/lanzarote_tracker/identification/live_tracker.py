@@ -43,6 +43,7 @@ from lanzarote_tracker.identification.flight_info import (
     build_flight_info,
     infer_phase_from_route,
 )
+from lanzarote_tracker.identification.presence import append_samples, sample_from
 from lanzarote_tracker.identification.movement import (
     AltitudeHistory,
     infer_from_vertical_rate,
@@ -243,6 +244,12 @@ class FlightTracker:
         emitted: List[FlightInfo] = []
 
         aircraft_list = self.adsb.aircraft_near_airport()
+        # Se apunta QUIEN habia, no solo quien despego o aterrizo. Es lo que
+        # permite luego preguntar "quien estaba en la pista a esta hora y
+        # moviendose" en vez de "a quien le cuadra mejor el evento", que es la
+        # pregunta que fallaba: ver `identification/presence.py`.
+        self.record_presence(aircraft_list, now)
+
         for aircraft in aircraft_list:
             altitude = altitude_ft(aircraft, self.identification)
             if altitude is None:
@@ -259,6 +266,29 @@ class FlightTracker:
         emitted.extend(self.handle_lost(now))
         emitted.extend(self.follow_departures(now))
         return emitted
+
+    def record_presence(self, aircraft_list, now: int) -> None:
+        """Apunta en el registro que aviones hay en este sondeo.
+
+        Un fallo escribiendo NO para el seguimiento: perder una linea del
+        registro es molesto, perder las fichas del dia seria mucho peor.
+
+        Args:
+            aircraft_list: Aviones tal cual los devuelve la API ADS-B.
+            now: Marca de tiempo UNIX del sondeo.
+        """
+        samples = [
+            sample
+            for sample in (
+                sample_from(aircraft, now, self.identification)
+                for aircraft in aircraft_list
+            )
+            if sample is not None
+        ]
+        try:
+            append_samples(samples, self.config.paths, self.identification)
+        except OSError as error:  # pragma: no cover - depende del disco
+            _logger.warning("No se pudo apuntar la presencia: %s", error)
 
     def handle_lost(self, now: int) -> List[FlightInfo]:
         """Da por aterrizados los aviones que se pierden bajando a baja altura.

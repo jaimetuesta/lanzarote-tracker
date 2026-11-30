@@ -680,6 +680,21 @@ class IdentificationConfig:
 
     # --- Ritmo del seguimiento en vivo ---------------------------------------
     #: Segundos entre consultas de la zona del aeropuerto.
+    #: Fichero donde se apunta QUE aviones habia en cada sondeo.
+    #:
+    #: POR QUE SE APUNTA, MEDIDO EL 30/11/2026. Cruzar el clip con la hora del
+    #: despegue o del aterrizaje falla, porque el avion se ve rodando cinco o
+    #: diez minutos antes: contrastado con el rotulo del propio directo, la
+    #: ficha acertaba en 6 de 10 clips, y en 3 de los 4 fallos el vuelo
+    #: correcto NO estaba registrado (sus rotulos lo daban a 0 kts, 1 kt y
+    #: 29 km/h). Guardando posiciones se puede preguntar otra cosa: quien
+    #: estaba en la pista a esta hora y moviendose.
+    presence_filename: str = "presence.jsonl"
+    #: Nudos a partir de los cuales se considera que un avion SE MUEVE, en vez
+    #: de estar aparcado. Es mucho mas bajo que `min_ground_speed_kt` (30), que
+    #: mide otra cosa: si esta operando en la pista. Un avion que rueda al
+    #: muelle va a 5 o 10 nudos y sigue siendo el que la camara persigue.
+    moving_ground_speed_kt: int = 3
     poll_seconds: int = 10
     #: Segundos entre consultas de un avion que ya ha despegado.
     follow_poll_seconds: int = 60

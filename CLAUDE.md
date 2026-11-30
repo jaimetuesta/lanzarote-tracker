@@ -219,10 +219,20 @@ No las reabras sin que te lo pidan.
   hora del despegue, que llega cinco o diez minutos después, fuera de los ±5 min de
   `candidates_for`. El cuarto fallo sí fue de selección: el bueno estaba a −103 s y se
   cogió otro a +53 s.
-  Ensanchar la ventana no arregla nada: metería aún más candidatos equivocados. Lo que
-  haría falta es **registrar dónde está cada avión en cada sondeo**, no solo su despegue
-  o aterrizaje, para poder preguntar «quién estaba en la pista a esta hora» en vez de
-  «a quién le cuadra más el evento». Eso solo mejoraría las grabaciones futuras.
+  Ensanchar la ventana no arregla nada: metería aún más candidatos equivocados.
+- **POR ESO SE REGISTRA LA PRESENCIA** (`identification/presence.py`, 30/11/2026).
+  `track_flights.py` apunta ahora, en cada sondeo y para cada avión de la zona, su
+  indicativo, altura, velocidad en suelo y distancia al aeropuerto, en
+  `data/flights/presence.jsonl`. Con eso el emparejador pregunta **quién estaba ahí
+  mientras se grababa y moviéndose**, y solo si no hay registro cae al cruce por la hora
+  del evento. El criterio de desempate: primero los que **se movieron** (la cámara sigue
+  al que se mueve, no al aparcado en el muelle), entre ellos el más cercano, y a
+  igualdad el que se vio durante más sondeos.
+  Comprobado sobre el único clip del que sabemos la verdad por el rótulo: antes decía
+  NAY34WH y ahora dice **EXS6H**, que es el correcto.
+  **Solo sirve para lo que se grabe a partir de ahora**: los 191 clips ya grabados no
+  tienen registro y siguen cruzándose por la hora. Y sigue haciendo falta ejecutar
+  `track_flights.py` A LA VEZ que `record_clips.py`, ahora por dos motivos en vez de uno.
 - **La ficha solo lleva datos fijos**: modelo, matrícula, origen, destino. **Nunca**
   altura, velocidad ni posición.
 - **Las etiquetas se ponen A MANO (decidido el 29/11/2026), una por clip.** No se

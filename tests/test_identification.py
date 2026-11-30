@@ -661,3 +661,176 @@ def test_tracker_treats_a_parked_aircraft_as_not_operating(tmp_path: Path) -> No
         [{"hex": "abc123", "flight": "", "alt_baro": "ground", "gs": 5}], tmp_path
     )
     assert tracker.step(now=100) == []
+
+
+# ---------------------------------------------------------------------------
+# Registro de presencias: quien estaba en la pista y cuando
+# ---------------------------------------------------------------------------
+from lanzarote_tracker.identification.presence import (  # noqa: E402
+    AircraftPresence,
+    PresenceSample,
+    append_samples,
+    load_samples,
+    presence_during,
+    rank_presence,
+    sample_from,
+)
+
+
+def _avion(hexcode: str, callsign: str, gs: float, dst: float, alt: int = 0) -> dict:
+    """Avion crudo como lo devuelve la API ADS-B.
+
+    Args:
+        hexcode: Identificador ICAO24.
+        callsign: Indicativo, con los espacios que trae la API.
+        gs: Velocidad en suelo en nudos.
+        dst: Distancia al aeropuerto en millas nauticas.
+        alt: Altura en pies.
+
+    Returns:
+        El diccionario del avion.
+    """
+    return {"hex": hexcode, "flight": f"{callsign} ", "gs": gs, "dst": dst, "alt_baro": alt}
+
+
+def test_a_sample_keeps_what_matters_to_choose(config) -> None:
+    """De cada avion se guarda lo justo para saber si es el que se ve.
+
+    Args:
+        config: Configuracion de identificacion.
+    """
+    muestra = sample_from(_avion("abc123", "RYR9QZ", 12.0, 0.3), 1700000000, config)
+
+    assert muestra is not None
+    assert muestra.icao24 == "abc123"
+    assert muestra.callsign == "RYR9QZ"
+    assert muestra.ground_speed_kt == pytest.approx(12.0)
+    assert muestra.distance_nm == pytest.approx(0.3)
+
+
+def test_an_aircraft_without_identifier_is_not_recorded(config) -> None:
+    """Sin ICAO24 no se puede cruzar con su ficha, asi que no se apunta.
+
+    Args:
+        config: Configuracion de identificacion.
+    """
+    assert sample_from({"gs": 10.0}, 1700000000, config) is None
+
+
+def test_the_record_survives_a_round_trip(tmp_path, config) -> None:
+    """Lo que se escribe se vuelve a leer igual.
+
+    Args:
+        tmp_path: Directorio temporal de pytest.
+        config: Configuracion de identificacion.
+    """
+    from dataclasses import replace as _replace
+
+    from lanzarote_tracker.config import PathsConfig
+
+    paths = PathsConfig(flight_records=tmp_path)
+    muestras = [
+        sample_from(_avion("aaa", "RYR9QZ", 12.0, 0.3), 1000, config),
+        sample_from(_avion("bbb", "EXS6H", 0.0, 0.5), 1000, config),
+    ]
+    append_samples(muestras, paths, config)
+
+    leidas = load_samples(paths, config)
+
+    assert [m.icao24 for m in leidas] == ["aaa", "bbb"]
+    assert leidas[0].ground_speed_kt == pytest.approx(12.0)
+
+
+def test_without_a_record_there_is_nothing_to_read(tmp_path, config) -> None:
+    """Los clips grabados antes de que existiera el registro no tienen nada.
+
+    Es el caso de los 191 ya grabados, y por eso no puede reventar.
+
+    Args:
+        tmp_path: Directorio temporal de pytest.
+        config: Configuracion de identificacion.
+    """
+    from lanzarote_tracker.config import PathsConfig
+
+    assert load_samples(PathsConfig(flight_records=tmp_path), config) == []
+
+
+def test_only_the_aircraft_inside_the_window_count(config) -> None:
+    """Lo de antes y lo de despues del clip no cuenta.
+
+    Args:
+        config: Configuracion de identificacion.
+    """
+    muestras = [
+        PresenceSample(100, "aaa", "ANTES", None, 10.0, 0.5),
+        PresenceSample(150, "bbb", "DURANTE", None, 10.0, 0.5),
+        PresenceSample(300, "ccc", "DESPUES", None, 10.0, 0.5),
+    ]
+
+    presentes = presence_during(muestras, 120, 200)
+
+    assert [p.icao24 for p in presentes] == ["bbb"]
+
+
+def test_the_moving_aircraft_wins_over_the_parked_one(config) -> None:
+    """La camara sigue al que se mueve, no al aparcado en el muelle.
+
+    ES EL FALLO MEDIDO: en tres de los cuatro clips donde la ficha estaba mal,
+    el avion de verdad estaba a 0 kts, 1 kt y 29 km/h.
+
+    Args:
+        config: Configuracion de identificacion.
+    """
+    presentes = [
+        AircraftPresence("parado", "EXS6H", samples=5, top_speed_kt=0.0, closest_nm=0.2, lowest_ft=0),
+        AircraftPresence("rueda", "RYR9QZ", samples=5, top_speed_kt=12.0, closest_nm=0.4, lowest_ft=0),
+    ]
+
+    orden = rank_presence(presentes, config)
+
+    assert orden[0].callsign == "RYR9QZ"
+
+
+def test_among_those_moving_the_closest_wins(config) -> None:
+    """Un avion que cruza a 3 NM no es el que se esta grabando.
+
+    Args:
+        config: Configuracion de identificacion.
+    """
+    presentes = [
+        AircraftPresence("lejos", "IBE1234", samples=5, top_speed_kt=210.0, closest_nm=2.8, lowest_ft=3000),
+        AircraftPresence("cerca", "RYR9QZ", samples=5, top_speed_kt=12.0, closest_nm=0.3, lowest_ft=0),
+    ]
+
+    orden = rank_presence(presentes, config)
+
+    assert orden[0].callsign == "RYR9QZ"
+
+
+def test_a_tie_is_broken_by_how_long_it_was_there(config) -> None:
+    """A igualdad, el que llevaba mas rato.
+
+    Args:
+        config: Configuracion de identificacion.
+    """
+    presentes = [
+        AircraftPresence("poco", "AAA", samples=2, top_speed_kt=10.0, closest_nm=0.3, lowest_ft=0),
+        AircraftPresence("mucho", "BBB", samples=9, top_speed_kt=10.0, closest_nm=0.3, lowest_ft=0),
+    ]
+
+    assert rank_presence(presentes, config)[0].callsign == "BBB"
+
+
+def test_a_taxiing_aircraft_counts_as_moving(config) -> None:
+    """Rodar al muelle a 5 nudos es moverse, aunque no sea operar en pista.
+
+    El umbral de `min_ground_speed_kt` (30) mide otra cosa y aqui no vale.
+
+    Args:
+        config: Configuracion de identificacion.
+    """
+    rodando = AircraftPresence("x", "RYR9QZ", samples=3, top_speed_kt=5.0, closest_nm=0.3, lowest_ft=0)
+    aparcado = AircraftPresence("y", "EXS6H", samples=3, top_speed_kt=1.0, closest_nm=0.3, lowest_ft=0)
+
+    assert rodando.is_moving(config)
+    assert not aparcado.is_moving(config)

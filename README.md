@@ -139,7 +139,7 @@ Todos los scripts aceptan `--help`.
 | `scripts/capture_calibration_images.py` | Fotos del tablero con la webcam (ESPACIO) | Funciona |
 | `scripts/generate_cards.py` | Genera las 16 tarjetas imprimibles | Funciona |
 | `scripts/tune_hsv.py` | Trackbars para ajustar rangos HSV en vivo (H de 0 a 179) | Funciona |
-| `scripts/track_flights.py` | Sigue los vuelos en vivo y registra sus fichas | Funciona |
+| `scripts/track_flights.py` | Sigue los vuelos en vivo: fichas **y presencias** | Funciona |
 | `scripts/prepare_share.py` | Prepara una carpeta ligera de clips para pasarlos | Funciona |
 | `scripts/compare_detectors.py` | Figura de comparación entre backends de detección | Funciona |
 | `scripts/calibrate_camera.py` | Calibra y guarda K, distorsión y RMS | Funciona |

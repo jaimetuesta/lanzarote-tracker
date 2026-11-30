@@ -44,6 +44,11 @@ from lanzarote_tracker.config import AppConfig, get_config
 from lanzarote_tracker.detection.factory import create_detector
 from lanzarote_tracker.identification.flight_info import FlightInfo
 from lanzarote_tracker.identification.matcher import candidates_for, load_records
+from lanzarote_tracker.identification.presence import (
+    load_samples,
+    presence_during,
+    rank_presence,
+)
 from lanzarote_tracker.tracking.factory import create_tracker
 from lanzarote_tracker.tracking.manager import TrackingManager
 from lanzarote_tracker.visualization.hud import draw_hud
@@ -110,6 +115,76 @@ def fit_to_width(image: Image, config: AppConfig) -> Image:
     return cv2.resize(image, (limit, height), interpolation=cv2.INTER_AREA)
 
 
+def find_by_presence(
+    metadata: ClipMetadata,
+    config: AppConfig,
+    phase: FlightPhase = FlightPhase.UNKNOWN,
+) -> Optional[FlightInfo]:
+    """Busca la ficha preguntando quien estaba en la pista mientras se grababa.
+
+    ES LA VIA BUENA, y la otra es el apaño de antes. Cruzar por la hora del
+    despegue o del aterrizaje falla porque el avion se ve rodando cinco o diez
+    minutos antes: medido el 30/11/2026 contra el rotulo del propio directo, la
+    ficha acertaba en 6 de 10 clips, y en 3 de los 4 fallos el vuelo correcto
+    ni siquiera estaba registrado. Con el registro de presencias la pregunta es
+    otra: quien estaba ahi a esa hora, y moviendose.
+
+    Solo funciona para los clips grabados DESPUES de que exista el registro.
+    Para los de antes devuelve None y se cae a la via de siempre.
+
+    Args:
+        metadata: Metadatos del clip.
+        config: Configuracion de la aplicacion.
+        phase: Fase deducida POR VISION, que sirve para desempatar. Va en este
+            sentido y nunca al reves.
+
+    Returns:
+        La ficha, o None si no hay registro de ese rato.
+    """
+    samples = load_samples(config.paths, config.identification)
+    if not samples:
+        return None
+
+    start = clip_time_utc(metadata).timestamp()
+    present = presence_during(samples, start, start + metadata.duration_seconds)
+    if not present:
+        return None
+
+    ranked = rank_presence(present, config.identification)
+    records = load_records(config.paths)
+    cards = {record.info.icao24: record.info for record in records if record.info.icao24}
+
+    # Con fase deducida por vision, se prefiere el primero cuya ficha no la
+    # contradiga; si ninguna cuadra, manda el orden por presencia.
+    chosen = ranked[0]
+    if phase is not FlightPhase.UNKNOWN:
+        for candidate in ranked:
+            card = cards.get(candidate.icao24)
+            if card is not None and card.phase is phase:
+                chosen = candidate
+                break
+
+    _logger.info(
+        "Estaban en la pista %d aviones mientras se grababa; se coge %s "
+        "(%.1f kt, a %.2f NM, %d sondeos).",
+        len(ranked),
+        chosen.callsign or chosen.icao24,
+        chosen.top_speed_kt,
+        chosen.closest_nm,
+        chosen.samples,
+    )
+    card = cards.get(chosen.icao24)
+    if card is not None:
+        return card
+
+    _logger.warning(
+        "No hay ficha de %s: se muestra solo el indicativo. El seguimiento "
+        "ADS-B lo vio pero no llego a emitir su ficha.",
+        chosen.callsign or chosen.icao24,
+    )
+    return FlightInfo(icao24=chosen.icao24, callsign=chosen.callsign)
+
+
 def find_flight(
     metadata: Optional[ClipMetadata],
     config: AppConfig,
@@ -142,6 +217,11 @@ def find_flight(
     """
     if metadata is None:
         return None
+
+    by_presence = find_by_presence(metadata, config, phase)
+    if by_presence is not None:
+        return by_presence
+
     records = load_records(config.paths)
     if not records:
         return None
