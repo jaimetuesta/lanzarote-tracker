@@ -150,8 +150,8 @@ Todos los scripts aceptan `--help`.
 | `scripts/label_orientation.py` | Etiqueta a mano la orientación, y el movimiento con `--movimiento` | Funciona |
 | `scripts/label_orientation.py --movimiento` | Anota a mano si aterriza o despega | Funciona |
 | `scripts/check_runway_table.py` | Contrasta la tabla orientación × pista | Funciona |
-| `scripts/train_classifier.py` | Entrena el clasificador de orientación | Funciona |
-| `scripts/cross_validate.py` | Validación cruzada por clips sobre todo el dataset | Funciona |
+| `scripts/train_classifier.py` | Entrena y mide; con `--cruzada`, validación cruzada | Funciona |
+| `scripts/train_classifier.py --cruzada` | Validación cruzada por clips sobre todo el dataset | Funciona |
 | `scripts/run_tracker.py` | Detección + seguimiento + clasificación + ficha | Funciona |
 | `scripts/run_live.py` | Lo mismo, pero en directo | **Ampliación** |
 
@@ -217,7 +217,7 @@ python scripts/build_dataset.py --extraer
 python scripts/build_dataset.py
 python scripts/label_orientation.py
 python scripts/train_classifier.py
-python scripts/cross_validate.py
+python scripts/train_classifier.py --cruzada
 python scripts/run_tracker.py data/clips/<clip>.mp4
 ```
 
@@ -333,7 +333,7 @@ El número que vale es el de la **validación cruzada por clips** sobre los 165 
 etiquetados, no el de la partición de test. Cada clip se mide exactamente una vez.
 
 ```bash
-python scripts/cross_validate.py     # 5 pliegues, unos 40 minutos
+python scripts/train_classifier.py --cruzada     # 5 pliegues, unos 40 minutos
 ```
 
 | Medida (165 clips) | Resultado | Referencia |

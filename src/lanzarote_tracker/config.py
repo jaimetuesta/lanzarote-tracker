@@ -568,7 +568,7 @@ class ClassificationConfig:
     #: fotogramas del mismo clip son casi identicos y contaminarian la validacion.
     split_ratios: Tuple[float, float, float] = (0.7, 0.15, 0.15)
     split_by: str = "clip"
-    #: Pliegues de la validacion cruzada (`scripts/cross_validate.py`).
+    #: Pliegues de la validacion cruzada (`scripts/train_classifier.py --cruzada`).
     #:
     #: POR QUE SE MIDE TAMBIEN ASI. Una sola division deja el numero del
     #: informe colgando de que clips cayeron en test: son 26 clips y solo 4 de

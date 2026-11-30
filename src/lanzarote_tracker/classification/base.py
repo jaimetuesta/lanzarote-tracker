@@ -12,7 +12,7 @@ Backends:
 - ``cnn``: CNN propia. OPCIONAL y sin implementar. El profesor aprobo el uso
   de deep learning el 20/11/2026, pero `bow` sigue siendo el backend por
   defecto y la linea base: antes de cambiar hay que medir la CNN contra sus
-  numeros, y con los MISMOS pliegues de `scripts/cross_validate.py`.
+  numeros, y con los MISMOS pliegues de `scripts/train_classifier.py --cruzada`.
 """
 
 from __future__ import annotations

@@ -174,7 +174,7 @@ def test_a_tie_never_gives_a_verdict() -> None:
 def test_the_clips_come_back_sorted_by_name() -> None:
     """El orden es el del nombre del clip, no el de llegada de los recortes.
 
-    `cross_validate.py` empareja cada clip con su prediccion por posicion, asi
+    `train_classifier.py --cruzada` empareja cada clip con su prediccion por posicion, asi
     que el orden es parte del contrato.
     """
     clips = ["clip_c", "clip_a", "clip_b"]

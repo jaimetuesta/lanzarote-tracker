@@ -293,7 +293,7 @@ tradicional**. En la práctica:
   «llegada» de una salida con toda seguridad; como un tercio de los clips son de
   perfil, el fallo no era raro;
 - **EL NÚMERO DEL INFORME ES EL DE LA VALIDACIÓN CRUZADA, NO EL DE TEST** (medido el
-  29/11/2026 con `scripts/cross_validate.py`, 5 pliegues por clips completos sobre los
+  29/11/2026 con `scripts/train_classifier.py --cruzada`, 5 pliegues por clips completos sobre los
   165 clips, 40 minutos). Sobre **todos** los clips, cada uno medido exactamente una
   vez: **64,8 % ± 4,6 de acierto por clip y 62,9 % ± 6,4 de exactitud equilibrada**,
   frente al 45,5 % y 50,0 % de decir siempre «de frente»; por recorte, 64,6 % ± 3,9 y
@@ -425,7 +425,7 @@ python scripts/label_orientation.py --movimiento       # contraste de la tabla d
 python scripts/check_runway_table.py
 python scripts/build_dataset.py
 python scripts/train_classifier.py
-python scripts/cross_validate.py          # EL NUMERO DEL INFORME SALE DE AQUI (~40 min)
+python scripts/train_classifier.py --cruzada          # EL NUMERO DEL INFORME SALE DE AQUI (~40 min)
 
 # Sistema completo
 python scripts/run_tracker.py data/clips/<clip>.mp4
