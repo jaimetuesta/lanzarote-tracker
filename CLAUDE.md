@@ -196,6 +196,20 @@ No las reabras sin que te lo pidan.
   significaría que la orientación no predice el movimiento con una cabecera fija —y
   entonces habría que saber qué cabecera estaba en uso en CADA clip, no fijarla en la
   configuración. Hacen falta 10 clips de cada orientación para que dé veredicto.
+- **PRIMER CONTRASTE DE LA TABLA (30/11/2026): 5 aciertos de 7, SIN VEREDICTO.** El
+  movimiento de 10 clips salió del rótulo del propio directo, que da la ruta: `ACE→X` es
+  una salida y `X→ACE` una llegada. Es una fuente objetiva y gratis, mejor que el ojo, y
+  está ya en `data/annotations/movement.csv`. Cruzados con la orientación quedan 7 pares
+  útiles: de frente 4 aterrizajes y 2 despegues, de espaldas 1 despegue. La tabla acierta
+  en 5. **Va en el sentido correcto —si estuviera invertida esperaríamos 2 de 7— pero con
+  un solo clip «de espaldas» no concluye nada**, y el script lo dice así.
+- **Y sale un matiz que no habíamos pensado: la tabla solo puede valer EN PISTA.** De los
+  dos fallos, uno es un easyJet a **29 km/h** y el otro un Jet2 a 48: están **rodando**, y
+  un avión que rueda apunta hacia donde va la calle de rodaje, no hacia donde despegará.
+  El criterio orientación × cabecera solo tiene sentido mientras el avión recorre la
+  pista. El problema es que el tercer fallo **sí** era en pista (un Vueling a 220 km/h,
+  de frente, despegando), así que no se arregla solo con filtrar los que ruedan. Hay que
+  anotar más clips y mirar solo los rápidos.
 - **Llegada o salida se deduce por DOS vías independientes y no hay que mezclarlas:**
   `classification/arrival_departure.py` lo hace **por visión** (frente/espaldas + sentido
   de la pista) y es lo que evalúa el proyecto; `identification/movement.py` lo hace por el
