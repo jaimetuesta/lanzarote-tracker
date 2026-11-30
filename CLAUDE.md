@@ -208,6 +208,21 @@ No las reabras sin que te lo pidan.
   ficha ocupaba el **30 % del alto** en vez del 20 %. Se escala con `altura / 1080`, así
   que se ve igual de grande en proporción a cualquier resolución. Si algún día se añade
   otra medida en píxeles a `VisualizationConfig`, hay que añadirla también ahí.
+- **LA IDENTIFICACIÓN ACIERTA 6 DE 10, MEDIDO EL 30/11/2026.** Hasta ahora era una
+  sospecha; ya es un número. El propio directo lleva impreso qué vuelo está siguiendo la
+  cámara (el rótulo de Flightradar24 arriba a la derecha, el mismo que `overlay_regions`
+  tapa para detectar), así que sirve de referencia. Sobre los 10 clips en disco con
+  rótulo visible, nuestra ficha coincide en 6.
+  **Y el motivo de los fallos no es la regla de selección, es la ventana.** En 3 de los 4
+  fallos el vuelo correcto **no estaba registrado**: los rótulos de esos clips muestran
+  los aviones a 0 kts, 1 kt y 29 km/h, es decir **parados o rodando**. ADS-B apunta la
+  hora del despegue, que llega cinco o diez minutos después, fuera de los ±5 min de
+  `candidates_for`. El cuarto fallo sí fue de selección: el bueno estaba a −103 s y se
+  cogió otro a +53 s.
+  Ensanchar la ventana no arregla nada: metería aún más candidatos equivocados. Lo que
+  haría falta es **registrar dónde está cada avión en cada sondeo**, no solo su despegue
+  o aterrizaje, para poder preguntar «quién estaba en la pista a esta hora» en vez de
+  «a quién le cuadra más el evento». Eso solo mejoraría las grabaciones futuras.
 - **La ficha solo lleva datos fijos**: modelo, matrícula, origen, destino. **Nunca**
   altura, velocidad ni posición.
 - **Las etiquetas se ponen A MANO (decidido el 29/11/2026), una por clip.** No se
