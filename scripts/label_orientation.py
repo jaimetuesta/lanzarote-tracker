@@ -1,33 +1,31 @@
-"""Etiqueta a mano la orientacion del avion de cada clip.
+"""Etiqueta a mano los clips, uno a uno, mirando sus fotogramas.
 
-Muestra de golpe los fotogramas de un clip en un mosaico y espera una tecla.
-Una etiqueta por clip, que es la unidad de la division del dataset.
+DOS MODOS, EL MISMO BUCLE. Por defecto se anota la ORIENTACION del avion (de
+frente, de espaldas, de perfil o sin avion), que es la etiqueta con la que se
+entrena el clasificador. Con `--movimiento` se anota si ATERRIZA o DESPEGA,
+que NO entrena nada: sirve para contrastar la tabla orientacion x cabecera de
+pista con `scripts/check_runway_table.py`.
 
-POR QUE A MANO. La orientacion frente/espaldas no esta en ADS-B, que da el
-movimiento (llegada o salida) y no la orientacion; y el movimiento tampoco se
-puede copiar, porque ADS-B apunta la hora del despegue o del aterrizaje
-mientras que el avion se ve rodando bastantes minutos antes o despues. Ver
-:mod:`lanzarote_tracker.classification.annotations`.
+POR QUE A MANO Y NO CON ADS-B. La orientacion no esta en ADS-B y no hay forma
+de deducirla: ADS-B da el movimiento, que es otra cosa. Y ni siquiera el
+movimiento se puede copiar, porque ADS-B apunta la hora del despegue o del
+aterrizaje mientras el avion se ve rodando bastantes minutos antes o despues.
+Medido sobre los 191 clips: en una ventana de +-5 min hay 3,5 vuelos distintos
+de media y el 67 % de los clips tienen llegadas Y salidas.
 
-TECLAS (salen escritas en la propia ventana):
+Como se usa:
 
-    f  de frente: viene hacia la camara y se le ve el MORRO
-    e  de espaldas: se aleja de la camara y se le ve la COLA
-    d  de perfil, dudoso o cambia dentro del clip -> fuera del entrenamiento
-    x  no se ve ningun avion -> fuera del entrenamiento
-    v  alterna entre el mosaico y los fotogramas de uno en uno
-    espacio / n  fotograma siguiente      p  fotograma anterior
-    z  deshacer el ultimo clip etiquetado
-    q o ESC  salir guardando
-
-Se puede cortar y seguir otro dia: cada etiqueta se escribe al momento y al
-volver se empieza por el primer clip sin etiquetar.
+1. Se ve un mosaico con los fotogramas del clip. Se pulsa la tecla de la
+   etiqueta y se pasa al siguiente.
+2. Con [v] se cambia entre el mosaico y un fotograma suelto, con [z] se
+   deshace el ultimo y con [q] se sale guardando.
+3. Es resumible: al volver se sigue por donde se dejo.
 
 Uso::
 
     python scripts/label_orientation.py
-    python scripts/label_orientation.py --review          # repasa los ya hechos
-    python scripts/label_orientation.py --only front      # repasa solo esos
+    python scripts/label_orientation.py --review
+    python scripts/label_orientation.py --movimiento
 """
 
 from __future__ import annotations
@@ -43,7 +41,9 @@ from lanzarote_tracker.classification.annotations import (
     ClipLabel,
     annotations_path,
     append_label,
+    clips_with_orientation,
     frames_by_clip,
+    movement_config,
     label_counts,
     load_labels,
     pending_clips,
@@ -80,7 +80,7 @@ LABEL_TEXT: Dict[str, str] = {
     "back": "DE ESPALDAS (cola)",
     "unclear": "de perfil / dudoso",
     "no_plane": "sin avion",
-    # Anotacion de MOVIMIENTO (`scripts/label_movement.py`), que reutiliza
+    # Anotacion de MOVIMIENTO (`scripts/label_orientation.py --movimiento`), que reutiliza
     # esta misma ventana. No es la etiqueta del clasificador.
     "landing": "ATERRIZA (tren fuera, baja)",
     "takeoff": "DESPEGA (rota, sube)",
@@ -217,7 +217,7 @@ def clips_to_show(
         review: True para repasar los ya etiquetados en vez de los pendientes.
         only: Si se da, solo los clips con esa etiqueta (implica repaso).
         restrict: Si se da, solo estos clips. Lo usa
-            `scripts/label_movement.py` para mirar unicamente los clips cuya
+            `scripts/label_orientation.py --movimiento` para mirar unicamente los clips cuya
             orientacion ya se conoce, que son los unicos sobre los que la
             tabla de pista predice algo.
 
@@ -244,7 +244,7 @@ def run(
 
     La ventana y las teclas salen de `config.classification`, asi que este
     mismo bucle sirve para anotar otra cosa cambiando la configuracion: es lo
-    que hace `scripts/label_movement.py` con el movimiento.
+    que hace `scripts/label_orientation.py --movimiento` con el movimiento.
 
     Args:
         config: Configuracion de la aplicacion.
@@ -393,11 +393,20 @@ def main() -> int:
     config = get_config()
     parser = argparse.ArgumentParser(
         description=(
-            "Etiqueta a mano si el avion de cada clip se ve de frente o de "
-            "espaldas. Una etiqueta por clip; se puede cortar y seguir."
+            "Etiqueta a mano los clips: por defecto la ORIENTACION (de frente "
+            "o de espaldas) y con --movimiento si el avion ATERRIZA o DESPEGA."
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=__doc__,
+    )
+    parser.add_argument(
+        "--movimiento",
+        action="store_true",
+        help=(
+            "Anotar si aterriza o despega, en vez de la orientacion. Solo "
+            "enseña los clips ya etiquetados de frente o de espaldas, que son "
+            "los unicos sobre los que la tabla de pista predice algo."
+        ),
     )
     parser.add_argument(
         "--review",
@@ -406,14 +415,34 @@ def main() -> int:
     )
     parser.add_argument(
         "--only",
-        choices=sorted(set(config.classification.labelling_keys.values())),
         default=None,
         help="Repasa solo los clips con esta etiqueta.",
     )
     args = parser.parse_args()
-
     setup_logging(config.debug)
-    return run(config, review=args.review, only=args.only)
+
+    if not args.movimiento:
+        return run(config, review=args.review, only=args.only)
+
+    # --- Modo movimiento -----------------------------------------------------
+    # El bucle es el mismo: solo cambian el fichero donde se guarda, las teclas
+    # y que se restringe a los clips con orientacion conocida.
+    queue = clips_with_orientation(config)
+    if not queue:
+        _logger.error(
+            "No hay clips etiquetados de frente o de espaldas. Etiqueta la "
+            "orientacion antes, sin --movimiento."
+        )
+        return 1
+
+    moved = movement_config(config)
+    _logger.info(
+        "%d clips con orientacion conocida. Se anota si ATERRIZA o DESPEGA; "
+        "si solo rueda, [r]. Se guarda en %s",
+        len(queue),
+        annotations_path(moved.paths, moved.classification),
+    )
+    return run(moved, review=args.review, only=args.only, restrict=queue)
 
 
 if __name__ == "__main__":

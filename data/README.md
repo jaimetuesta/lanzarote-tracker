@@ -63,7 +63,7 @@ frames/
     └── ...
 ```
 
-Los genera `python scripts/extract_frames.py`, que guarda uno de cada
+Los genera `python scripts/build_dataset.py --extraer`, que guarda uno de cada
 `CaptureConfig.frame_step` fotogramas.
 
 ## `annotations/`

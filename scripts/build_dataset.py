@@ -1,24 +1,24 @@
-"""Saca los recortes del avion y reparte los clips en train, val y test.
+"""Prepara el dataset: fotogramas, recortes del avion y division en particiones.
 
-La division es SIEMPRE por clips completos, nunca por fotogramas: dos
-fotogramas consecutivos del mismo clip son casi identicos y repartirlos entre
-particiones inflaria las metricas. Ademas se reparte cada clase por separado,
-porque las clases son desiguales (ver `split_by_clip`).
+Tres pasos, encadenados o sueltos:
+
+1. con `--extraer`, saca los fotogramas de los clips a `data/frames/<clip>/`,
+   uno de cada `--step`. Cada clip tiene su subdirectorio para no perder de
+   donde viene cada fotograma;
+2. recorta el avion de cada fotograma etiquetado con el MISMO detector que
+   corre en marcha. Recortarlos a mano daria recortes mas limpios de los que
+   el clasificador vera luego, y las metricas saldrian infladas;
+3. reparte los clips en train, val y test POR CLIPS COMPLETOS y estratificando
+   por clase, porque las clases son desiguales (ver `split_by_clip`).
 
 El punto de partida son las ETIQUETAS, no los ficheros de video: los clips se
-graban en una maquina y se etiquetan en otra, asi que lo que siempre esta son
-los fotogramas extraidos y `data/annotations/orientation.csv`. Solo entran los
-clips etiquetados de frente o de espaldas; los de perfil y los que no tienen
-avion se quedan fuera.
-
-Los recortes salen del MISMO detector que corre en marcha, para que el
-clasificador se entrene sobre lo que de verdad le va a llegar.
+recortan solo si estan etiquetados.
 
 Uso::
 
+    python scripts/build_dataset.py --extraer
     python scripts/build_dataset.py
-    python scripts/build_dataset.py --ratios 0.7 0.15 0.15 --seed 42
-    python scripts/build_dataset.py --splits-only      # sin volver a recortar
+    python scripts/build_dataset.py --splits-only
 """
 
 from __future__ import annotations
@@ -27,7 +27,11 @@ import argparse
 from dataclasses import replace
 from typing import Dict, List
 
-from lanzarote_tracker.capture.frames import split_by_clip, write_splits
+from lanzarote_tracker.capture.frames import (
+    extract_all_frames,
+    split_by_clip,
+    write_splits,
+)
 from lanzarote_tracker.classification.annotations import (
     ClipLabel,
     frames_by_clip,
@@ -149,6 +153,20 @@ def main() -> int:
         help="Backend con el que se sacan los recortes.",
     )
     parser.add_argument(
+        "--extraer",
+        action="store_true",
+        help=(
+            "Sacar antes los fotogramas de los clips, uno de cada --step. Es "
+            "el paso previo: sin fotogramas no hay nada que recortar."
+        ),
+    )
+    parser.add_argument(
+        "--step",
+        type=int,
+        default=config.capture.frame_step,
+        help="Al extraer, guardar uno de cada N fotogramas del clip.",
+    )
+    parser.add_argument(
         "--splits-only",
         action="store_true",
         help="Rehace solo el reparto, sin volver a recortar.",
@@ -158,6 +176,7 @@ def main() -> int:
     setup_logging(config.debug)
     config = replace(
         config,
+        capture=replace(config.capture, frame_step=args.step),
         detection=replace(config.detection, backend=args.detector),
         classification=replace(
             config.classification,
@@ -165,6 +184,18 @@ def main() -> int:
             random_state=args.seed,
         ),
     )
+
+    if args.extraer:
+        # Paso previo: de los clips a `data/frames/<clip>/`. Cada clip tiene su
+        # subdirectorio para no perder de donde viene cada fotograma, que es
+        # imprescindible para dividir el dataset por clips completos.
+        try:
+            per_clip = extract_all_frames(config.paths, config.capture)
+        except FileNotFoundError as error:
+            _logger.error("%s", error)
+            return 1
+        total = sum(len(items) for items in per_clip.values())
+        _logger.info("Extraidos %d fotogramas de %d clips.", total, len(per_clip))
 
     clips = usable_clips(config)
     if not clips:

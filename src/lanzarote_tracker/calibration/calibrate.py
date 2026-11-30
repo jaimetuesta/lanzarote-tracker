@@ -234,7 +234,7 @@ def run_calibration(
     if not images:
         raise FileNotFoundError(
             f"No hay imagenes en {images_dir}. Toma fotos del tablero con "
-            "`python scripts/capture_calibration_images.py`."
+            "`python scripts/calibrate_camera.py --capturar`."
         )
     _logger.info("Calibrando con %d fotos de %s", len(images), images_dir)
     return calibrate_camera(images, config, recorder=recorder)

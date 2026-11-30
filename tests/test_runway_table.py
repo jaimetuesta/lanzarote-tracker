@@ -21,9 +21,7 @@ from lanzarote_tracker.classification.arrival_departure import (
 )
 from lanzarote_tracker.config import get_config
 
-sys.path.insert(0, "scripts")
-
-from label_movement import movement_config  # noqa: E402
+from lanzarote_tracker.classification.annotations import movement_config
 
 Pairs = List[Tuple[str, str]]
 

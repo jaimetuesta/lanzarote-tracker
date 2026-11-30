@@ -139,7 +139,7 @@ def main() -> int:
     if not paths:
         _logger.error(
             "No hay fotogramas en %s. Extraelos con "
-            "`python scripts/extract_frames.py`.",
+            "`python scripts/build_dataset.py --extraer`.",
             config.paths.frames,
         )
         return 1

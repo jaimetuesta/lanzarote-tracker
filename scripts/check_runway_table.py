@@ -2,7 +2,7 @@
 
 Cruza dos anotaciones independientes del mismo clip: la ORIENTACION
 (`data/annotations/orientation.csv`, la del clasificador) y el MOVIMIENTO
-(`data/annotations/movement.csv`, anotado con `scripts/label_movement.py`).
+(`data/annotations/movement.csv`, anotado con `scripts/label_orientation.py --movimiento`).
 La tabla de `classification/arrival_departure.py` dice que fase deberia
 deducirse de cada orientacion con la cabecera en uso; aqui se cuenta cuantas
 veces acierta.
@@ -29,10 +29,9 @@ Uso::
 from __future__ import annotations
 
 import argparse
-from dataclasses import replace
 from typing import Dict, List, Tuple
 
-from lanzarote_tracker.classification.annotations import load_labels
+from lanzarote_tracker.classification.annotations import load_labels, movement_config
 from lanzarote_tracker.classification.arrival_departure import (
     MOVEMENT_PHASE,
     PHASE_TABLE,
@@ -62,14 +61,8 @@ def paired_labels(config: AppConfig) -> List[Tuple[str, str]]:
         Un par (orientacion, movimiento) por clip, ordenado por clip.
     """
     orientation = load_labels(config.paths, config.classification)
-    movement = load_labels(
-        config.paths,
-        replace(
-            config.classification,
-            annotations_filename=config.classification.movement_annotations_filename,
-            excluded_labels=config.classification.movement_excluded,
-        ),
-    )
+    moved = movement_config(config)
+    movement = load_labels(moved.paths, moved.classification)
     return [
         (orientation[clip].label, movement[clip].label)
         for clip in sorted(set(orientation) & set(movement))
@@ -104,7 +97,7 @@ def report(evidence, config: AppConfig) -> None:
     if not evidence.total:
         _logger.error(
             "Ningun clip tiene las dos anotaciones. Anota el movimiento con "
-            "`python scripts/label_movement.py`."
+            "`python scripts/label_orientation.py --movimiento`."
         )
         return
 
@@ -113,7 +106,7 @@ def report(evidence, config: AppConfig) -> None:
     if evidence.verdict == "insuficiente":
         _logger.warning(
             "SIN VEREDICTO: hacen falta al menos %d clips de cada orientacion "
-            "y no los hay. Anota mas con `python scripts/label_movement.py`.",
+            "y no los hay. Anota mas con `python scripts/label_orientation.py --movimiento`.",
             config.classification.min_clips_per_orientation,
         )
     elif evidence.verdict == "correcta":

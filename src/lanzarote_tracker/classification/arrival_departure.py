@@ -27,7 +27,7 @@ que falla, asi que no es un arbitro fiable.
 
 COMO SE ZANJA, que ya esta montado: se anota a mano si el avion aterriza o
 despega --se ve a simple vista por el tren desplegado y el descenso, o por la
-rotacion y el ascenso-- con `python scripts/label_movement.py`, y se cruza con
+rotacion y el ascenso-- con `python scripts/label_orientation.py --movimiento`, y se cruza con
 el etiquetado de orientacion con `python scripts/check_runway_table.py`. La
 logica del contraste es :func:`check_table`, aqui mismo.
 

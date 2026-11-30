@@ -22,6 +22,8 @@ import argparse
 from dataclasses import replace
 from pathlib import Path
 
+import cv2
+
 from lanzarote_tracker.calibration.calibrate import (
     aggregate_rms,
     reprojection_errors,
@@ -35,11 +37,94 @@ from lanzarote_tracker.calibration.chessboard import (
 from lanzarote_tracker.calibration.store import save_calibration
 from lanzarote_tracker.calibration.undistort import Undistorter, side_by_side
 from lanzarote_tracker.common.debug import DebugRecorder
-from lanzarote_tracker.common.io_utils import list_image_paths, load_image, write_image
+from lanzarote_tracker.common.fps import FpsMeter, draw_fps
+from lanzarote_tracker.common.io_utils import (
+    is_quit_key,
+    list_image_paths,
+    load_image,
+    open_camera,
+    write_image,
+)
 from lanzarote_tracker.common.log import get_logger, setup_logging
 from lanzarote_tracker.config import AppConfig, get_config
 
 _logger = get_logger(__name__)
+
+
+#: Tecla que dispara la captura de una foto del tablero.
+CAPTURE_KEY = ord(" ")
+
+
+def run_capture(config: AppConfig, images_dir: Path) -> int:
+    """Muestra la webcam y guarda una foto cada vez que se pulsa ESPACIO.
+
+    Es el paso previo a calibrar: hacen falta al menos
+    `config.calibration.min_images` fotos del tablero desde angulos distintos.
+
+    Args:
+        config: Configuracion de la aplicacion.
+        images_dir: Directorio donde se guardan las fotos.
+
+    Returns:
+        0 si termina correctamente, 1 si la camara no se puede abrir.
+    """
+    try:
+        capture = open_camera(config.camera)
+    except RuntimeError as error:
+        _logger.error("%s", error)
+        return 1
+
+    images_dir.mkdir(parents=True, exist_ok=True)
+    saved = len(list(images_dir.glob("calib_*.png")))
+    meter = FpsMeter(window=config.visualization.fps_window)
+    window_name = "Calibracion - ESPACIO para capturar, 'q' o ESC para salir"
+    cv2.namedWindow(window_name, cv2.WINDOW_NORMAL)
+    cv2.resizeWindow(window_name, config.camera.width, config.camera.height)
+    _logger.info("Guardando en %s. Ya habia %d fotos.", images_dir, saved)
+
+    try:
+        while True:
+            ok, frame = capture.read()
+            if not ok:
+                _logger.warning("Fotograma perdido; se cierra la camara.")
+                break
+
+            # El fotograma que se GUARDA es el original, sin voltear ni anotar:
+            # la calibracion debe hacerse sobre la imagen tal cual la da la
+            # camara.
+            annotated = draw_fps(frame, meter.tick(), config.visualization)
+            cv2.putText(
+                annotated,
+                f"Fotos: {saved} (minimo {config.calibration.min_images})",
+                (config.visualization.card_margin, annotated.shape[0] - 16),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                config.visualization.font_scale,
+                config.visualization.text_color,
+                config.visualization.font_thickness,
+                cv2.LINE_AA,
+            )
+            cv2.imshow(window_name, annotated)
+
+            key = cv2.waitKey(1) & 0xFF
+            if is_quit_key(key, config.camera.quit_keys):
+                break
+            if key == CAPTURE_KEY:
+                path = write_image(images_dir / f"calib_{saved:03d}.png", frame)
+                saved += 1
+                _logger.info("Guardada %s (%d en total).", path.name, saved)
+    except KeyboardInterrupt:
+        _logger.info("Interrumpido por el usuario.")
+    finally:
+        capture.release()
+        cv2.destroyAllWindows()
+
+    if saved < config.calibration.min_images:
+        _logger.warning(
+            "Solo hay %d fotos y la calibracion pide al menos %d.",
+            saved,
+            config.calibration.min_images,
+        )
+    return 0
 
 
 def run_detect_pattern(images_dir: Path, max_size: int) -> int:
@@ -56,7 +141,7 @@ def run_detect_pattern(images_dir: Path, max_size: int) -> int:
     if not paths:
         _logger.error(
             "No hay fotos en %s. Tomalas con "
-            "`python scripts/capture_calibration_images.py`.",
+            "`python scripts/calibrate_camera.py --capturar`.",
             images_dir,
         )
         return 1
@@ -172,6 +257,14 @@ def main() -> int:
     )
     config = get_config()
     parser.add_argument(
+        "--capturar",
+        action="store_true",
+        help=(
+            "Tomar antes las fotos del tablero con la webcam: ESPACIO captura, "
+            "'q' o ESC sale. Es el paso previo a calibrar."
+        ),
+    )
+    parser.add_argument(
         "--images",
         type=Path,
         default=config.paths.calibration_images,
@@ -227,6 +320,11 @@ def main() -> int:
     args = parser.parse_args()
 
     setup_logging(config.debug)
+
+    if args.capturar:
+        codigo = run_capture(config, args.images)
+        if codigo != 0:
+            return codigo
 
     if args.detect_pattern:
         return run_detect_pattern(args.images, args.max_pattern)

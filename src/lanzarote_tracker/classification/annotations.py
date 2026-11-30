@@ -25,13 +25,13 @@ from __future__ import annotations
 
 import csv
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 from lanzarote_tracker.common.log import get_logger
-from lanzarote_tracker.config import ClassificationConfig, PathsConfig
+from lanzarote_tracker.config import AppConfig, ClassificationConfig, PathsConfig
 
 _logger = get_logger(__name__)
 
@@ -97,7 +97,7 @@ def clip_name_of(frame_path: Path) -> Optional[str]:
 
     Se admiten los dos repartos que hay en `data/frames/`: una carpeta por clip
     (``clip_X/frame_000030.png``, que es lo que escribe
-    `scripts/extract_frames.py`) y los fotogramas sueltos con el clip en el
+    `scripts/build_dataset.py --extraer`) y los fotogramas sueltos con el clip en el
     nombre (``clip_X_f000315.jpg``, que es lo que llega en el envio ligero de
     `scripts/prepare_share.py`).
 
@@ -134,7 +134,7 @@ def frames_by_clip(paths: Optional[PathsConfig] = None) -> Dict[str, List[Path]]
     if not root.is_dir():
         _logger.warning(
             "No hay fotogramas en %s. Extraelos antes con "
-            "`python scripts/extract_frames.py`.",
+            "`python scripts/build_dataset.py --extraer`.",
             root,
         )
         return grouped
@@ -332,6 +332,61 @@ def summarize(labels: Sequence[ClipLabel], total: int) -> str:
     return f"{len(labels)}/{total} etiquetados" + (f" - {detail}" if detail else "")
 
 
+#: Orientaciones sobre las que la tabla de pista predice una fase. Son las
+#: unicas clips sobre los que tiene sentido anotar el movimiento.
+PREDICTED_ORIENTATIONS: Tuple[str, ...] = ("front", "back")
+
+
+def movement_config(config: AppConfig) -> AppConfig:
+    """Devuelve la configuracion que anota MOVIMIENTO en vez de orientacion.
+
+    El etiquetador esta parametrizado por `config.classification`, asi que
+    basta cambiarle el fichero y las teclas para que el mismo bucle sirva para
+    anotar otra cosa.
+
+    NO ES LA ETIQUETA DEL CLASIFICADOR. El clasificador predice la orientacion
+    (frente/espaldas); el movimiento (aterriza/despega) solo sirve para
+    contrastar la tabla orientacion x cabecera de pista.
+
+    Args:
+        config: Configuracion de la aplicacion.
+
+    Returns:
+        La misma configuracion con el vocabulario de movimiento.
+    """
+    classification = config.classification
+    return replace(
+        config,
+        classification=replace(
+            classification,
+            annotations_filename=classification.movement_annotations_filename,
+            labelling_keys=dict(classification.movement_keys),
+            excluded_labels=classification.movement_excluded,
+        ),
+    )
+
+
+def clips_with_orientation(config: AppConfig) -> List[str]:
+    """Reune los clips etiquetados de frente o de espaldas que tienen fotogramas.
+
+    Son los unicos sobre los que la tabla de pista predice algo: en los de
+    perfil el sistema se abstiene y no hay nada que contrastar.
+
+    Args:
+        config: Configuracion de la aplicacion.
+
+    Returns:
+        Los nombres de esos clips, ordenados.
+    """
+    labels = load_labels(config.paths, config.classification)
+    available = frames_by_clip(config.paths)
+    return sorted(
+        clip
+        for clip, label in labels.items()
+        if label.label in PREDICTED_ORIENTATIONS and clip in available
+    )
+
+
 __all__ = [
     "FIELDNAMES",
     "ClipLabel",
@@ -339,6 +394,9 @@ __all__ = [
     "append_label",
     "clip_name_of",
     "frames_by_clip",
+    "movement_config",
+    "clips_with_orientation",
+    "PREDICTED_ORIENTATIONS",
     "label_counts",
     "load_labels",
     "pending_clips",

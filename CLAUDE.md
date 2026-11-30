@@ -188,7 +188,7 @@ No las reabras sin que te lo pidan.
 - **La tabla orientación × cabecera de pista SIGUE SIN MEDIRSE, y es lo único del
   alcance base que no lo está.** El sistema dice «llegada» o «salida» apoyándose en ella.
   La herramienta para zanjarlo está montada desde el 29/11/2026:
-  `scripts/label_movement.py` anota a mano si el avión aterriza o despega (solo sobre los
+  `scripts/label_orientation.py --movimiento` anota a mano si el avión aterriza o despega (solo sobre los
   102 clips ya etiquetados de frente o de espaldas, que son los únicos sobre los que la
   tabla predice algo) y `scripts/check_runway_table.py` lo cruza. **Léelo con cuidado:**
   un acierto bajo NO tumba el criterio, quiere decir que la cabecera en uso era la otra y
@@ -415,14 +415,13 @@ python -m pytest -q
 python -m pytest tests/test_config.py -q
 
 # Scripts que ya funcionan
-python scripts/camera_test.py
 python scripts/generate_cards.py --sheet
 python scripts/tune_hsv.py
 python scripts/main.py
 
 # Clasificador: entrenar y medir
 python scripts/label_orientation.py
-python scripts/label_movement.py       # contraste de la tabla de pista
+python scripts/label_orientation.py --movimiento       # contraste de la tabla de pista
 python scripts/check_runway_table.py
 python scripts/build_dataset.py
 python scripts/train_classifier.py

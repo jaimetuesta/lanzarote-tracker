@@ -536,7 +536,7 @@ class ClassificationConfig:
     #: despues, asi que cruzarlo por tiempo no resuelve (3,5 vuelos de media en
     #: +-5 min y el 67 % de los clips con llegadas Y salidas).
     movement_annotations_filename: str = "movement.csv"
-    #: Tecla de cada etiqueta en `scripts/label_movement.py`. "taxiing" es
+    #: Tecla de cada etiqueta en `scripts/label_orientation.py --movimiento`. "taxiing" es
     #: imprescindible: en muchos clips el avion solo rueda y no se puede saber
     #: que iba a hacer, y forzar una respuesta ahi inventaria datos.
     movement_keys: Dict[str, str] = field(

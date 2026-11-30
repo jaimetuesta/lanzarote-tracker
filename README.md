@@ -134,22 +134,21 @@ Todos los scripts aceptan `--help`.
 | Script | Qué hace | Estado |
 |---|---|---|
 | `scripts/check_environment.py` | Versiones y trackers de OpenCV disponibles | Funciona |
-| `scripts/camera_test.py` | Webcam con el FPS dibujado en cada fotograma | Funciona |
 | `scripts/stream_test.py` | Abre el directo de YouTube con yt-dlp y OpenCV | Funciona |
-| `scripts/capture_calibration_images.py` | Fotos del tablero con la webcam (ESPACIO) | Funciona |
+| `scripts/calibrate_camera.py --capturar` | Fotos del tablero con la webcam (ESPACIO) | Funciona |
 | `scripts/generate_cards.py` | Genera las 16 tarjetas imprimibles | Funciona |
 | `scripts/tune_hsv.py` | Trackbars para ajustar rangos HSV en vivo (H de 0 a 179) | Funciona |
 | `scripts/track_flights.py` | Sigue los vuelos en vivo: fichas **y presencias** | Funciona |
 | `scripts/prepare_share.py` | Prepara una carpeta ligera de clips para pasarlos | Funciona |
 | `scripts/compare_detectors.py` | Figura de comparación entre backends de detección | Funciona |
-| `scripts/calibrate_camera.py` | Calibra y guarda K, distorsión y RMS | Funciona |
+| `scripts/calibrate_camera.py` | Fotos del tablero (`--capturar`) y calibración | Funciona |
 | `scripts/main.py` | **Flujo completo**: desbloqueo, menú y aeropuerto | Funciona |
 | `scripts/run_security.py` | Solo el desbloqueo con la webcam | Funciona |
 | `scripts/record_clips.py` | Graba clips del directo con metadatos | Funciona |
-| `scripts/extract_frames.py` | Extrae fotogramas de los clips | Funciona |
-| `scripts/build_dataset.py` | División train/val/test por clips completos | Funciona |
-| `scripts/label_orientation.py` | Etiqueta a mano la orientación de cada clip | Funciona |
-| `scripts/label_movement.py` | Anota a mano si aterriza o despega | Funciona |
+| `scripts/build_dataset.py --extraer` | Extrae fotogramas de los clips | Funciona |
+| `scripts/build_dataset.py` | Fotogramas (`--extraer`), recortes y división | Funciona |
+| `scripts/label_orientation.py` | Etiqueta a mano la orientación, y el movimiento con `--movimiento` | Funciona |
+| `scripts/label_orientation.py --movimiento` | Anota a mano si aterriza o despega | Funciona |
 | `scripts/check_runway_table.py` | Contrasta la tabla orientación × pista | Funciona |
 | `scripts/train_classifier.py` | Entrena el clasificador de orientación | Funciona |
 | `scripts/cross_validate.py` | Validación cruzada por clips sobre todo el dataset | Funciona |
@@ -208,13 +207,13 @@ bloque de seguridad.
 Orden de trabajo habitual:
 
 ```bash
-python scripts/capture_calibration_images.py
+python scripts/calibrate_camera.py --capturar
 python scripts/calibrate_camera.py
 python scripts/generate_cards.py
 python scripts/tune_hsv.py
 python scripts/run_security.py
 python scripts/record_clips.py --count 5 --seconds 60
-python scripts/extract_frames.py
+python scripts/build_dataset.py --extraer
 python scripts/build_dataset.py
 python scripts/label_orientation.py
 python scripts/train_classifier.py
