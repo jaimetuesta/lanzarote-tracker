@@ -70,7 +70,6 @@ Los clips grabados y el modelo entrenado quedan fuera del repositorio por tamañ
 
 El desarrollo se apoyó en Claude Code como asistente de programación, para escribir y
 revisar código, montar las pruebas y preparar las mediciones. Las decisiones de diseño y
-la interpretación de los resultados son de los autores. El fichero `CLAUDE.md` recoge el
-contexto que se le daba al asistente y, de paso, por qué se tomó cada decisión.
+la interpretación de los resultados son de los autores. 
 
 Los resultados medidos y su discusión están en el informe.
