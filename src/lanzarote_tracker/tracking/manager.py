@@ -164,18 +164,10 @@ class TrackingManager:
     def should_detect(self) -> bool:
         """Decide si en este fotograma toca detectar en vez de seguir.
 
-        LA CADENCIA VALE TAMBIEN CUANDO NO HAY OBJETIVO, y esa es la correccion
-        del 29/11/2026. Antes, no tener caja bastaba para detectar, asi que en
-        un clip SIN AVION el detector corria en todos los fotogramas en vez de
-        uno de cada K. Medido: un clip de 60 s sin avion tardaba 416 s en
-        procesarse, siete veces mas que su propia duracion, y el detector se
-        llevaba 106 ms de cada fotograma. Y no es un caso raro: de los 191
-        clips grabados, 25 no tienen avion y en otros muchos desaparece a
-        ratos.
-
-        Mirar y no encontrar nada es informacion: no hay motivo para volver a
-        mirar el fotograma siguiente, donde la escena es practicamente la
-        misma.
+        La cadencia de una deteccion cada K fotogramas se mantiene tambien
+        cuando no hay objetivo. Si no, en los clips sin avion el detector
+        correria en todos los fotogramas y el proceso seria varias veces mas
+        lento.
 
         Returns:
             True si toca detectar, es decir si han pasado

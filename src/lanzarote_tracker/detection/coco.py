@@ -1,28 +1,15 @@
 """Backend `coco`: detector preentrenado sobre la clase `airplane`.
 
-El profesor aprobo el uso de deep learning (20/11/2026) con la condicion de que
-el proyecto sigue siendo de vision por ordenador tradicional. Este backend es
-la ALTERNATIVA con la que comparar en el informe; la linea base sigue siendo
-`classic`.
+Es el backend por defecto. El backend `classic` busca el avion como un
+agujero en la region de cielo, lo que solo funciona con aviones en vuelo; en
+los clips la mayoria estan en tierra, por delante del terminal. Sobre 16
+fotogramas, `classic` da 5 cajas buenas, 5 parciales y 6 falsas, y `coco`
+acierta en 15.
 
-POR QUE SE LLEGA AQUI, con datos y no por moda. El backend `classic` busca el
-avion como un agujero en la region de cielo, y eso solo funciona con aviones EN
-VUELO. Medido sobre 16 fotogramas al azar de los clips: 5 cajas buenas, 5
-parciales y 6 sobre el terminal, el mar o el horizonte. En estos clips la
-mayoria de los aviones estan en tierra, por delante del terminal, y un avion
-blanco contra un terminal blanco no es un agujero en nada. Esa limitacion
-medida es lo que justifica probar un detector preentrenado.
-
-Fuera de las practicas: la deteccion por redes preentrenadas no se vio en
-clase, asi que en el informe hay que justificar el modelo elegido con
-bibliografia y comparar sus resultados con los del backend `classic`.
-
-CUIDADO CON EL INDICE DE LA CLASE. Hay dos convenciones de etiquetas de COCO y
-no coinciden: `airplane` es la 4 en las 80 clases contiguas de YOLO y la 5 en
-los ids originales del dataset, que son los que usan los modelos preentrenados
-de torchvision. Elegir la equivocada no da ningun error: el detector devuelve
-motocicletas y el fallo se manifiesta como "no funciona". Lo comprueba el
-constructor contra `config.coco_label_convention`.
+Indice de la clase: `airplane` es la 4 en las 80 clases contiguas de YOLO y la
+5 en los ids originales de COCO, que son los que usan los modelos de
+torchvision. El constructor comprueba que coincide con
+`config.coco_label_convention`.
 """
 
 from __future__ import annotations

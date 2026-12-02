@@ -42,6 +42,8 @@ class FpsMeter:
         self.window: int = window
         self._intervals: Deque[float] = deque(maxlen=window)
         self._last_time: Optional[float] = None
+        self._first_time: Optional[float] = None
+        self._ticks: int = 0
 
     def tick(self) -> float:
         """Registra un fotograma nuevo y devuelve el FPS medio actual.
@@ -51,6 +53,9 @@ class FpsMeter:
             donde todavia no hay intervalo que medir.
         """
         now = time.perf_counter()
+        if self._first_time is None:
+            self._first_time = now
+        self._ticks += 1
         if self._last_time is not None:
             interval = now - self._last_time
             if interval > 0:
@@ -66,10 +71,20 @@ class FpsMeter:
         mean_interval = sum(self._intervals) / len(self._intervals)
         return 1.0 / mean_interval if mean_interval > 0 else 0.0
 
+    @property
+    def average_fps(self) -> float:
+        """FPS medio de toda la ejecucion, o 0.0 si aun no hay medidas."""
+        if self._first_time is None or self._last_time is None or self._ticks < 2:
+            return 0.0
+        elapsed = self._last_time - self._first_time
+        return (self._ticks - 1) / elapsed if elapsed > 0 else 0.0
+
     def reset(self) -> None:
-        """Vacia la ventana y olvida la ultima marca de tiempo."""
+        """Vacia la ventana y olvida las marcas de tiempo."""
         self._intervals.clear()
         self._last_time = None
+        self._first_time = None
+        self._ticks = 0
 
 
 def _text_origin(

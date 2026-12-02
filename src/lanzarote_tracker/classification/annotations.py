@@ -98,8 +98,7 @@ def clip_name_of(frame_path: Path) -> Optional[str]:
     Se admiten los dos repartos que hay en `data/frames/`: una carpeta por clip
     (``clip_X/frame_000030.png``, que es lo que escribe
     `scripts/build_dataset.py --extraer`) y los fotogramas sueltos con el clip en el
-    nombre (``clip_X_f000315.jpg``, que es lo que llega en el envio ligero de
-    `scripts/prepare_share.py`).
+    nombre (``clip_X_f000315.jpg``).
 
     Args:
         frame_path: Ruta del fotograma.

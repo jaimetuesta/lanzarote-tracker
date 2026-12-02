@@ -2,14 +2,11 @@
 
 Hay dos backends detras de esta interfaz:
 
-- ``classic``: segmentacion propia del avion frente al cielo y la pista, por
-  color y morfologia. Es la LINEA BASE MEDIDA del informe, y se mantiene
-  funcionando.
-- ``coco``: detector preentrenado sobre la clase ``airplane``. ES EL BACKEND
-  POR DEFECTO desde el 28/11/2026, con la medida delante: sobre los mismos 16
-  fotogramas, `coco` acierta en 15 y `classic` en 5, con 6 cajas sobre el
-  terminal o el mar. No es cuestion de ajuste: `classic` busca el avion como un
-  agujero en la region de cielo, y en estos clips la mayoria estan en tierra.
+- ``classic``: segmentacion propia del avion frente al cielo, por color y
+  morfologia. Se usa como linea base.
+- ``coco``: detector preentrenado sobre la clase ``airplane``. Es el backend
+  por defecto: sobre los mismos 16 fotogramas, `coco` acierta en 15 y
+  `classic` en 5.
 
 El resto del sistema solo conoce esta interfaz, de modo que cambiar de backend
 es cambiar un valor en `config.detection.backend`.

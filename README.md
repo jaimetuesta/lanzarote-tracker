@@ -36,11 +36,7 @@ pip install -e ".[dl]"
 
 El segundo `pip install` trae torch y torchvision, que van aparte por su tamaño pero hacen
 falta para el detector por defecto. Con GPU NVIDIA conviene instalarlos desde el índice de
-PyTorch. Para comprobar que el entorno está bien:
-
-```bash
-python scripts/check_environment.py
-```
+PyTorch.
 
 ## Cómo se ejecuta
 
@@ -61,8 +57,7 @@ entrenamiento del clasificador. Todos aceptan `--help`.
 ## El código
 
 El paquete está en `src/lanzarote_tracker/`, con un módulo por bloque del sistema y todos
-los parámetros reunidos en `config.py`. Los puntos de entrada están en `scripts/`. Las
-pruebas se ejecutan con `python -m pytest -q` y no necesitan cámara, red ni GPU.
+los parámetros reunidos en `config.py`. Los puntos de entrada están en `scripts/`.
 
 Los clips grabados y el modelo entrenado quedan fuera del repositorio por tamaño.
 

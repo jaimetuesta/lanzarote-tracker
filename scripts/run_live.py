@@ -278,6 +278,7 @@ def run(
         cv2.destroyAllWindows()
 
     _logger.info("%s", pipeline.summary())
+    _logger.info("FPS medio de proceso: %.1f", meter.average_fps)
     if written_frames:
         _logger.info(
             "Video: %d fotogramas a %.1f FPS (%.0f s) para una sesion de %.0f s.",

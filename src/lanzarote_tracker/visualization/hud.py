@@ -48,12 +48,10 @@ REFERENCE_HEIGHT = 1080
 def scaled_for(frame: Image, config: VisualizationConfig) -> VisualizationConfig:
     """Ajusta las medidas de la capa de informacion al tamano del fotograma.
 
-    POR QUE HACE FALTA, VISTO EL 29/11/2026. Las medidas de la ficha, de la
-    fuente y de los margenes estan en PIXELES, y se eligieron mirando los
-    clips, que son 1080p. En cuanto el directo paso a pedirse a 720p, la misma
-    ficha ocupaba el 30 % del alto del fotograma en vez del 20 %: no es que se
-    rompiera, es que estaba dibujada para otro tamano. Escalando con la altura,
-    la capa se ve igual de grande en proporcion a cualquier resolucion.
+    Las medidas de la ficha, de la fuente y de los margenes estan en pixeles
+    para fotogramas de 1080p. Se escalan con la altura del fotograma para que
+    la capa ocupe la misma proporcion a cualquier resolucion (el directo se
+    lee a 720p).
 
     Args:
         frame: Fotograma sobre el que se va a dibujar.

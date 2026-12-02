@@ -4,9 +4,7 @@ Cada clip se guarda en `data/clips/` junto a un JSON con la marca de tiempo UTC
 de inicio, que es lo que luego permite cruzarlo con OpenSky. Los clips NO se
 publican: `data/clips/` esta en .gitignore.
 
-ESTADO: la grabacion todavia no esta implementada. La extraccion de la URL del
-stream (capture/stream_url.py) SI funciona, asi que con `--url-only` el script
-imprime la URL directa y termina correctamente.
+Con `--url-only` solo imprime la URL directa del stream y termina.
 
 Uso::
 

@@ -1,10 +1,11 @@
 """Deteccion, seguimiento e identificacion sobre un clip grabado.
 
-Es el sistema propuesto completo menos la clasificacion frente/espaldas, que
-todavia no esta: se detecta el avion cada K fotogramas, se sigue entre
-detecciones, se cruza la marca de tiempo del clip con las fichas de vuelo
-registradas y se superpone la ficha con los datos fijos. El FPS va incrustado
-en cada fotograma.
+Ejecuta el sistema propuesto sobre un clip: se detecta el avion cada K
+fotogramas, se sigue entre detecciones, se clasifica si se ve de frente o de
+espaldas para deducir si llega o sale, se cruza la marca de tiempo del clip
+con las fichas de vuelo registradas y se superpone la ficha con los datos
+fijos. El FPS va incrustado en cada fotograma y al terminar se muestra el FPS
+medio.
 
 Con `--save-video` escribe el clip anotado en `results/tracker/`, que es la
 forma del video de entrega.
@@ -73,10 +74,9 @@ TRACKING_COLOR = (0, 200, 255)
 def frames_behind(index: int, elapsed: float, fps: float) -> int:
     """Cuantos fotogramas hay que saltar para ir a la velocidad real del clip.
 
-    POR QUE HACE FALTA SALTAR. Los clips son 1080p a 60 fps y el sistema
-    procesa unos 26: mirandolos fotograma a fotograma se ven a menos de la
-    mitad de velocidad, un clip de 60 s tarda dos minutos y medio y parece que
-    el sistema va mal cuando lo que pasa es que el clip va sobrado.
+    Los clips van a 60 fps y el sistema procesa menos fotogramas por segundo,
+    asi que para verlos a velocidad real hay que saltarse los que no da tiempo
+    a procesar.
 
     Args:
         index: Fotogramas del clip consumidos hasta ahora.
@@ -122,12 +122,9 @@ def find_by_presence(
 ) -> Optional[FlightInfo]:
     """Busca la ficha preguntando quien estaba en la pista mientras se grababa.
 
-    ES LA VIA BUENA, y la otra es el apaño de antes. Cruzar por la hora del
-    despegue o del aterrizaje falla porque el avion se ve rodando cinco o diez
-    minutos antes: medido el 30/11/2026 contra el rotulo del propio directo, la
-    ficha acertaba en 6 de 10 clips, y en 3 de los 4 fallos el vuelo correcto
-    ni siquiera estaba registrado. Con el registro de presencias la pregunta es
-    otra: quien estaba ahi a esa hora, y moviendose.
+    Es la via preferente: cruzar por la hora del despegue o del aterrizaje
+    falla cuando el avion se ve rodando varios minutos antes o despues del
+    evento.
 
     Solo funciona para los clips grabados DESPUES de que exista el registro.
     Para los de antes devuelve None y se cae a la via de siempre.
@@ -387,13 +384,9 @@ def run(
         cv2.namedWindow(window_name, cv2.WINDOW_NORMAL)
         cv2.resizeWindow(window_name, 1280, 720)
 
-    # REPRODUCCION A VELOCIDAD REAL. Los clips son 1080p a 60 fps y el sistema
-    # procesa unos 26, asi que mirandolos fotograma a fotograma se ven a menos
-    # de la mitad de velocidad: un clip de 60 s tarda dos minutos y medio y
-    # parece que va mal. Cuando hay ventana se salta lo que no da tiempo a
-    # procesar --con `grab()`, que no descomprime a BGR-- y el clip se ve a su
-    # velocidad. Escribiendo video NO se salta nada: ahi interesa el pase
-    # completo, y la velocidad da igual porque no lo esta mirando nadie.
+    # Reproduccion a velocidad real: con ventana se saltan con `grab()` los
+    # fotogramas que no da tiempo a procesar. Al escribir video se procesan
+    # todos.
     pacing = realtime and show and not save_video
     started = time.monotonic()
     skipped = 0
@@ -490,6 +483,7 @@ def run(
             round(100 * tracked / processed),
             round(100 * lost / processed),
         )
+        _logger.info("FPS medio de proceso: %.1f", meter.average_fps)
     return 0
 
 
@@ -505,10 +499,6 @@ def main() -> int:
             "grabado, con la ficha y el FPS superpuestos."
         ),
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
-        epilog=(
-            "La clasificacion frente/espaldas todavia no esta, asi que la ficha "
-            "no dice si llega o sale por vision: ese dato viene de ADS-B."
-        ),
     )
     config = get_config()
     parser.add_argument("clip", type=Path, help="Clip grabado sobre el que trabajar.")

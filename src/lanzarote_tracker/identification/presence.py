@@ -1,27 +1,14 @@
-"""Registro de QUE aviones habia sobre el aeropuerto en cada momento.
+"""Registro de los aviones presentes sobre el aeropuerto en cada sondeo.
 
-POR QUE EXISTE ESTO, MEDIDO EL 30/11/2026. La ficha del vuelo se cruzaba con
-el clip por la hora del DESPEGUE o del ATERRIZAJE, que es lo unico que se
-guardaba. Y eso falla: el avion se ve en camara mientras rueda, cinco o diez
-minutos antes de despegar, asi que su evento cae fuera de la ventana de
-busqueda. Comprobado contra el rotulo que el propio directo lleva impreso, la
-ficha acertaba en **6 de 10 clips**, y en 3 de los 4 fallos el vuelo correcto
-**no estaba registrado**: sus rotulos lo mostraban a 0 kts, 1 kt y 29 km/h, es
-decir parado o rodando.
+Cruzar el clip con la hora del despegue o del aterrizaje falla cuando el avion
+se ve rodando varios minutos antes o despues del evento. Con este registro el
+emparejador puede preguntar que avion estaba en la pista, y moviendose,
+mientras se grababa el clip.
 
-Ensanchar la ventana no arregla eso, solo mete mas candidatos equivocados. Lo
-que hace falta es otra pregunta: en vez de «a que vuelo le cuadra mejor el
-evento», **«quien estaba en la pista a esta hora y moviendose»**. Para poder
-contestarla hay que apuntar donde esta cada avion en CADA sondeo, que es lo que
-guarda este modulo.
-
-Es un registro aparte de `flights.jsonl` y mucho mas simple: una linea por
-avion y sondeo, sin consultar nada a adsbdb. Los datos de la ficha --modelo,
-matricula, ruta-- siguen saliendo de alli; esto solo sirve para elegir DE QUIEN
-es la ficha.
-
-OJO: esto solo mejora lo que se grabe a partir de ahora. Los clips ya grabados
-no tienen registro de posiciones y siguen cruzandose por la hora del evento.
+Es un registro aparte de `flights.jsonl`: una linea por avion y sondeo, sin
+consultar adsbdb. Los datos de la ficha (modelo, matricula, ruta) siguen
+saliendo de alli; esto solo sirve para elegir de que avion es la ficha. Los
+clips grabados sin este registro se siguen cruzando por la hora del evento.
 """
 
 from __future__ import annotations
